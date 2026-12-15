@@ -1,22 +1,114 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-  <meta charset="utf-8">
+  <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#FFDDCA">
+  <meta name="theme-color" content="#1d1740">
   <title>Cathedral Builder</title>
-  <!-- Cathedral Builder - originally created by Homer Dilpleu for js13kGames 2023 (MIT License) -->
+  <script src="ui/pewplay-theme.js"></script>
+  <link rel="stylesheet" href="ui/pewplay-ui.css">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <canvas id="game" aria-label="Cathedral Builder game"></canvas>
-  <button id="mute" type="button" aria-label="Mute music">
-    <svg viewBox="0 0 24 24" aria-hidden="true">
-      <path class="speaker" d="M4 9h4l5-4v14l-5-4H4z"/>
-      <path class="waves" d="M16 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12"/>
-      <path class="cross" d="M16 9l6 6M22 9l-6 6"/>
-    </svg>
-  </button>
+  <main id="app">
+    <section id="play" class="hidden" aria-label="Cathedral Builder game">
+      <header id="head">
+        <div class="stat"><span class="stat-label" id="year-label">Year</span><span id="stat-year" class="stat-value">1200 · Spring</span></div>
+        <div class="stat grow">
+          <span class="stat-label" id="stage-label">Foundations</span>
+          <div id="progress" role="progressbar" aria-label="Cathedral progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div id="progress-fill"></div></div>
+          <span id="stat-built" class="stat-sub">0 / 6,600 stones</span>
+        </div>
+        <div class="topbar">
+          <button id="btn-pause" class="pp-iconbtn" type="button" aria-label="Pause">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="5" width="4" height="14" rx="1.5"/><rect x="14" y="5" width="4" height="14" rx="1.5"/></svg>
+          </button>
+          <button id="btn-sound" class="pp-iconbtn" type="button" aria-label="Sound on" aria-pressed="true">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9H4z"/><path class="wave" d="M16 8.5a5 5 0 0 1 0 7" fill="none" stroke-width="2" stroke-linecap="round"/></svg>
+          </button>
+        </div>
+      </header>
+
+      <div id="resources" aria-label="Resources">
+        <span class="res" id="res-rough" title="Rough stone from the quarry"><i class="dot rough"></i>Rough <b>0</b></span>
+        <span class="res" id="res-blocks" title="Dressed blocks ready to lay"><i class="dot blocks"></i>Blocks <b>0</b></span>
+        <span class="res" id="res-gold" title="Gold for crews and upgrades"><i class="dot gold"></i>Gold <b>0</b></span>
+        <span class="res" id="res-rate" title="Stones laid per second by your crews"><i class="dot rate"></i><b>0</b>/s built</span>
+        <span class="res hidden" id="res-frenzy">✦ Frenzy ×3 · <b>0</b>s</span>
+      </div>
+
+      <div id="middle">
+        <div id="scene-wrap">
+          <canvas id="scene" role="img" aria-label="Your cathedral site: empty ground with scaffolding"></canvas>
+          <button id="gargoyle" class="hidden" type="button" aria-label="Golden gargoyle bonus — catch it!">
+            <svg viewBox="0 0 64 64" aria-hidden="true"><path d="M14 26L4 12l16 4zM50 26l10-14-16 4z" fill="#f4b942"/><circle cx="32" cy="34" r="17" fill="#ffd166"/><path d="M20 22l-3-9 9 5zM44 22l3-9-9 5z" fill="#f4b942"/><circle cx="25" cy="32" r="2.6" fill="#4a2c00"/><circle cx="39" cy="32" r="2.6" fill="#4a2c00"/><path d="M24 43q8 6 16 0l-3 6h-4l-1-4-1 4h-4z" fill="#fff7e0"/></svg>
+          </button>
+          <p id="toast" aria-hidden="true"></p>
+        </div>
+
+        <div id="panel">
+          <div id="actions" role="group" aria-label="Work actions">
+            <button id="act-quarry" class="act" type="button"><span class="act-name">⛏ Quarry</span><span class="act-sub">+3 rough stone</span><kbd>Q</kbd></button>
+            <button id="act-dress" class="act" type="button"><span class="act-name">🔨 Dress stone</span><span class="act-sub">3 rough → 6 blocks</span><kbd>D</kbd></button>
+            <button id="act-build" class="act primary" type="button"><span class="act-name">🏗 Raise walls</span><span class="act-sub">lay up to 6 blocks</span><kbd>B</kbd></button>
+            <button id="act-alms" class="act" type="button"><span class="act-name">🔔 Ring for alms</span><span class="act-sub">+4 gold</span><kbd>A</kbd></button>
+          </div>
+          <p id="season-note"></p>
+          <div id="shop-tabs" role="tablist" aria-label="Workshop">
+            <button id="tab-crews" type="button" role="tab" aria-selected="true">Crews</button>
+            <button id="tab-upgrades" type="button" role="tab" aria-selected="false">Upgrades</button>
+          </div>
+          <div id="shop" role="tabpanel" aria-label="Hire crews and buy upgrades"></div>
+        </div>
+      </div>
+      <p id="live" class="sr-only" aria-live="polite"></p>
+    </section>
+
+    <section id="start" class="pp-start" aria-labelledby="start-title">
+      <div class="pp-start-inner">
+        <header class="pp-start-head">
+          <svg class="pp-icon" viewBox="0 0 52 52" aria-hidden="true"><rect width="52" height="52" rx="14" fill="#241a52"/><g fill="#e8ddc8"><rect x="8" y="20" width="7" height="24"/><rect x="37" y="20" width="7" height="24"/><rect x="19" y="26" width="14" height="18"/></g><g fill="#6a4af0"><path d="M7 20l4.5-9L16 20zM36 20l4.5-9L45 20z"/><path d="M18 26l8-10 8 10z"/></g><circle cx="26" cy="33" r="4" fill="#ffb35c"/><path d="M23 44v-5a3 3 0 0 1 6 0v5z" fill="#241a52"/><rect x="11" y="25" width="2" height="6" rx="1" fill="#7fd4ff"/><rect x="39" y="25" width="2" height="6" rx="1" fill="#ff8fa3"/></svg>
+          <div>
+            <h1 id="start-title" class="pp-start-title">Cathedral Builder</h1>
+            <p class="pp-start-lead">Quarry stone, dress blocks and raise a great cathedral season by season — before the century runs out.</p>
+          </div>
+        </header>
+        <div class="pp-modes">
+          <article class="pp-mode">
+            <svg class="pp-mode-art" preserveAspectRatio="xMidYMid slice" viewBox="0 0 320 90" aria-hidden="true"><rect width="320" height="90" fill="#2a1e5e"/><circle cx="272" cy="20" r="11" fill="#ffd166"/><g fill="#e8ddc8"><rect x="96" y="34" width="22" height="50"/><rect x="202" y="34" width="22" height="50"/><rect x="126" y="46" width="68" height="38"/></g><g fill="#6a4af0"><path d="M93 34l14-26 14 26zM199 34l14-26 14 26z"/><path d="M122 46l38-30 38 30z"/></g><circle cx="160" cy="60" r="10" fill="#ffb35c"/><g stroke="#2a1e5e" stroke-width="2"><path d="M160 50v20M150 60h20"/></g><path d="M152 84V72a8 8 0 0 1 16 0v12z" fill="#2a1e5e"/><rect x="103" y="44" width="7" height="16" rx="3.5" fill="#7fd4ff"/><rect x="210" y="44" width="7" height="16" rx="3.5" fill="#ff8fa3"/><rect y="84" width="320" height="6" fill="#1d1740"/></svg>
+            <h2 class="pp-mode-title">Raise the stones</h2>
+            <p class="pp-mode-text">Quarry rough stone, dress it into blocks, lay the blocks, ring the bells for alms. Gold hires crews who work on their own and buys better tools. Seasons favour different work, and a golden gargoyle sometimes drops by with a gift.</p>
+            <div class="pp-seg" role="group" aria-label="Mode">
+              <button type="button" data-mode="pilgrim">Pilgrim</button>
+              <button type="button" data-mode="century">Century</button>
+              <button type="button" data-mode="half">Half-century</button>
+            </div>
+            <p id="mode-note" class="mode-note"></p>
+            <button id="btn-continue" class="pp-btn hidden" type="button">Continue your cathedral</button>
+            <button id="btn-play" class="pp-btn primary" type="button">Lay the first stone</button>
+          </article>
+        </div>
+        <p id="record" class="pp-start-foot"></p>
+      </div>
+    </section>
+
+    <div id="overlay" class="pp-overlay hidden">
+      <div class="pp-panel" role="dialog" aria-labelledby="ov-name">
+        <div class="pp-head">
+          <svg class="pp-icon" viewBox="0 0 52 52" aria-hidden="true"><rect width="52" height="52" rx="14" fill="#241a52"/><g fill="#e8ddc8"><rect x="8" y="20" width="7" height="24"/><rect x="37" y="20" width="7" height="24"/><rect x="19" y="26" width="14" height="18"/></g><g fill="#6a4af0"><path d="M7 20l4.5-9L16 20zM36 20l4.5-9L45 20z"/><path d="M18 26l8-10 8 10z"/></g><circle cx="26" cy="33" r="4" fill="#ffb35c"/><path d="M23 44v-5a3 3 0 0 1 6 0v5z" fill="#241a52"/></svg>
+          <div id="ov-title" class="pp-eyebrow"></div>
+          <h1 id="ov-name" class="pp-title">Cathedral Builder</h1>
+        </div>
+        <p id="ov-text" class="pp-text"></p>
+        <div id="actions-ov" class="pp-actions">
+          <button id="ov-primary" class="pp-btn primary" type="button">Resume</button>
+          <button id="ov-secondary" class="pp-btn" type="button">Restart</button>
+          <button id="ov-tertiary" class="pp-btn" type="button">Main menu</button>
+          <button id="ov-reset" class="pp-btn ghost hidden" type="button">Erase saved cathedral</button>
+        </div>
+      </div>
+    </div>
+  </main>
   <script src="game.js"></script>
 </body>
 </html>
