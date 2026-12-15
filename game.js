@@ -1,1381 +1,655 @@
-/* cathedral-builder — bundled from readable ES modules; see LICENSE for attribution. */
-(() => {
-  // cathedral-builder/js/engine.js
-  var engine = {
-    canvas: null,
-    ctx: null,
-    dpr: 1,
-    width: 0,
-    height: 0,
-    groups: {},
-    scene: null,
-    onResize: null,
-    onPointerDown: null,
-    hoverable: false,
-    // Pointer state for the current update step
-    input: { queue: [], clicked: false, x: -9999, y: -9999, hoverX: -9999, hoverY: -9999 },
-    // Game clock (ms), paused while the page is hidden
-    _pausedTotal: 0,
-    _hiddenAt: 0,
-    now() {
-      const t = this._hiddenAt || performance.now();
-      return t - this._pausedTotal;
-    },
-    init(canvas2) {
-      this.canvas = canvas2;
-      this.ctx = canvas2.getContext("2d");
-      const resize = () => this.resize();
-      window.addEventListener("resize", resize);
-      window.addEventListener("orientationchange", () => setTimeout(resize, 150));
-      if (window.visualViewport) window.visualViewport.addEventListener("resize", resize);
-      canvas2.addEventListener("pointerdown", (e) => {
-        e.preventDefault();
-        if (this.onPointerDown) this.onPointerDown();
-        const p = this.toCanvas(e);
-        this.input.queue.push(p);
-        if (this.input.queue.length > 20) this.input.queue.shift();
-        this.input.hoverX = p.x;
-        this.input.hoverY = p.y;
-      });
-      canvas2.addEventListener("pointermove", (e) => {
-        const p = this.toCanvas(e);
-        this.input.hoverX = p.x;
-        this.input.hoverY = p.y;
-      });
-      canvas2.addEventListener("pointerleave", () => {
-        this.input.hoverX = -9999;
-        this.input.hoverY = -9999;
-      });
-      canvas2.addEventListener("contextmenu", (e) => e.preventDefault());
-      document.addEventListener("visibilitychange", () => {
-        if (document.hidden) {
-          this._hiddenAt = performance.now();
-        } else if (this._hiddenAt) {
-          this._pausedTotal += performance.now() - this._hiddenAt;
-          this._hiddenAt = 0;
-          this._last = performance.now();
-        }
-      });
-      this.resize();
-    },
-    toCanvas(e) {
-      const r = this.canvas.getBoundingClientRect();
-      return { x: e.clientX - r.left, y: e.clientY - r.top };
-    },
-    resize() {
-      const w = Math.max(1, Math.round(this.canvas.clientWidth || window.innerWidth));
-      const h = Math.max(1, Math.round(this.canvas.clientHeight || window.innerHeight));
-      const dpr = Math.min(window.devicePixelRatio || 1, 3);
-      if (w === this.width && h === this.height && dpr === this.dpr) return;
-      this.width = w;
-      this.height = h;
-      this.dpr = dpr;
-      this.canvas.width = Math.round(w * dpr);
-      this.canvas.height = Math.round(h * dpr);
-      if (this.onResize) this.onResize(w, h, dpr);
-    },
-    setGroup(name, x, y, scale) {
-      this.groups[name] = { x, y, scale };
-    },
-    // Apply the transform of a group to the context
-    use(name) {
-      const g = this.groups[name];
-      const d = this.dpr;
-      this.ctx.setTransform(d * g.scale, 0, 0, d * g.scale, d * g.x, d * g.y);
-      return this.ctx;
-    },
-    // Screen rectangle of a box given in group coordinates
-    toScreen(name, x, y, w, h) {
-      const g = this.groups[name];
-      return { x: g.x + x * g.scale, y: g.y + y * g.scale, w: w * g.scale, h: h * g.scale };
-    },
-    // Is a point (screen coords) inside a box centered on (cx, cy) in group coords?
-    inside(name, px, py, cx, cy, w, h, pad = 0) {
-      const g = this.groups[name];
-      if (!g) return false;
-      const lx = (px - g.x) / g.scale;
-      const ly = (py - g.y) / g.scale;
-      const p = pad / g.scale;
-      return lx >= cx - w / 2 - p && lx <= cx + w / 2 + p && ly >= cy - h / 2 - p && ly <= cy + h / 2 + p;
-    },
-    // Clicked during this update step?
-    clicked(name, cx, cy, w, h, pad = 0) {
-      return this.input.clicked && this.inside(name, this.input.x, this.input.y, cx, cy, w, h, pad);
-    },
-    // Mouse over (for the cursor only)
-    hover(name, cx, cy, w, h, pad = 0) {
-      if (this.inside(name, this.input.hoverX, this.input.hoverY, cx, cy, w, h, pad)) this.hoverable = true;
-    },
-    start(scene) {
-      this.scene = scene;
-      if (scene.start) scene.start();
-      this._last = performance.now();
-      this._acc = 0;
-      const step = 1e3 / 60;
-      const frame = (t) => {
-        requestAnimationFrame(frame);
-        if (document.hidden) return;
-        this._acc += Math.min(250, Math.max(0, t - this._last));
-        this._last = t;
-        let steps = 0;
-        while (this._acc >= step && steps < 5) {
-          this._acc -= step;
-          steps++;
-          const click = this.input.queue.shift();
-          this.input.clicked = !!click;
-          if (click) {
-            this.input.x = click.x;
-            this.input.y = click.y;
-          }
-          this.scene.update();
-        }
-        if (steps === 5) this._acc = 0;
-        this.hoverable = false;
-        this.scene.draw(this.ctx);
-        this.canvas.style.cursor = this.hoverable ? "pointer" : "default";
-      };
-      requestAnimationFrame(frame);
-    },
-    changeScene(scene) {
-      this.scene = scene;
-      this.input.queue.length = 0;
-      if (scene.start) scene.start();
-    }
+/* Cathedral Builder — gioco originale PewPlay, scritto da zero.
+   Clicker/incrementale: cava -> sbozza -> costruisci, campane per l'oro,
+   stagioni con bonus, squadre automatiche, migliorie, gargoyle dorato.
+   Grafica e suoni solo da codice. Nessuna rete esterna. */
+(function () {
+  'use strict';
+  var $ = function (id) { return document.getElementById(id); };
+  var GOAL = 6600;
+  var YEAR_SECONDS = 4;
+  var MODES = {
+    pilgrim: { label: 'Pilgrim', years: Infinity, yieldMul: 1, note: 'Pilgrim: no deadline. Take as many years as you like and enjoy the building.' },
+    century: { label: 'Century', years: 100, yieldMul: 1, note: 'Century: finish all 6,600 stones within 100 years (about seven minutes).' },
+    half: { label: 'Half-century', years: 50, yieldMul: 2, note: 'Half-century: only 50 years, but every job yields ×2. For brisk master masons.' }
   };
-
-  // cathedral-builder/js/blueprint.js
-  function arch(xStart, xEnd, height) {
-    const r = [];
-    let y = height;
-    r.push([xStart, xEnd, 0, 0]);
-    r.push([xStart, xStart, 1, height]);
-    for (let x = xStart + 1; x < xEnd; x += 1) {
-      if (x <= xEnd - (xEnd - xStart) / 2) {
-        y += 1;
-      } else {
-        y -= 1;
-      }
-      r.push([x, x, y, y]);
-    }
-    r.push([xEnd, xEnd, 1, height]);
-    return r;
-  }
-  var full = (x) => [[x, x, 0, 0], [x, x, 18, 23], [x, x, 39, 46], [x, x, 59, 60]];
-  var empty = (x) => [[x, x, 0, 0], [x, x, 18, 18], [x, x, 23, 23], [x, x, 39, 39], [x, x, 46, 46], [x, x, 59, 60]];
-  var fullM = (x) => [[x, x, 0, 0], [x, x, 18, 23], [x, x, 39, 46]];
-  var emptyM = (x) => [[x, x, 0, 0], [x, x, 18, 18], [x, x, 23, 23], [x, x, 39, 39], [x, x, 46, 46]];
-  function buildBlueprint() {
-    const endOfChor = [[20, 40, 0, 0], [20, 22, 1, 13], [21, 22, 14, 14], [22, 22, 15, 19], [23, 23, 20, 20], [24, 24, 21, 21], [25, 25, 22, 22], [26, 26, 23, 23], [27, 27, 24, 24], [28, 28, 25, 25], [29, 31, 25, 33], [32, 32, 25, 25], [33, 33, 24, 24], [34, 34, 23, 23], [35, 35, 22, 22], [36, 36, 21, 21], [37, 37, 20, 20], [38, 38, 1, 19], [39, 39, 1, 15], [40, 40, 1, 14]];
-    const navePilar = [[11, 49, 0, 0], [11, 12, 1, 13], [12, 12, 14, 14], [13, 14, 1, 19], [11, 15, 20, 20], [12, 15, 21, 21], [13, 15, 22, 22], [14, 16, 23, 23], [15, 16, 24, 33], [16, 16, 24, 34], [17, 17, 25, 26], [17, 17, 34, 35], [18, 18, 26, 27], [18, 18, 35, 36], [19, 19, 25, 28], [19, 19, 36, 37], [20, 20, 23, 29], [20, 20, 37, 38], [21, 21, 20, 30], [21, 21, 38, 39], [22, 22, 1, 42], [21, 21, 43, 43], [22, 22, 43, 44], [23, 23, 1, 45], [24, 24, 38, 46], [25, 25, 42, 47], [26, 26, 45, 48], [27, 27, 47, 49], [28, 28, 49, 50], [29, 29, 50, 51], [30, 30, 51, 52], [31, 31, 50, 51], [32, 32, 49, 50], [33, 33, 47, 49], [34, 34, 45, 48], [35, 35, 42, 47], [36, 36, 38, 46], [37, 37, 1, 45], [38, 38, 1, 44], [39, 39, 20, 30], [39, 39, 38, 39], [39, 39, 43, 43], [40, 40, 23, 29], [40, 40, 37, 38], [41, 41, 25, 28], [41, 41, 36, 37], [42, 42, 26, 27], [42, 42, 35, 36], [43, 43, 25, 26], [43, 43, 34, 35], [44, 44, 23, 34], [45, 45, 20, 33], [46, 46, 1, 23], [47, 47, 1, 22], [48, 48, 1, 14], [48, 48, 20, 21], [49, 49, 1, 13], [49, 49, 20, 20]];
-    const nave = [[13, 47, 0, 0], [11, 11, 20, 20], [12, 12, 20, 21], [13, 13, 1, 22], [14, 14, 22, 23], [15, 15, 23, 24], [16, 16, 24, 25], [17, 17, 25, 26], [18, 18, 26, 27], [19, 19, 27, 28], [20, 20, 28, 29], [21, 21, 29, 30], [21, 21, 43, 43], [22, 22, 30, 44], [23, 23, 44, 45], [24, 24, 45, 46], [25, 25, 46, 47], [26, 26, 47, 48], [27, 27, 48, 49], [28, 28, 49, 50], [29, 29, 50, 51], [30, 30, 51, 52], [31, 31, 50, 51], [32, 32, 49, 50], [33, 33, 48, 49], [34, 34, 47, 48], [35, 35, 46, 47], [36, 36, 45, 46], [37, 37, 44, 45], [38, 38, 30, 44], [39, 39, 43, 43], [39, 39, 29, 30], [40, 40, 28, 29], [41, 41, 27, 28], [42, 42, 26, 27], [43, 43, 25, 26], [44, 44, 24, 25], [45, 45, 23, 24], [46, 46, 22, 23], [47, 47, 1, 22], [48, 48, 20, 21], [49, 49, 20, 20]];
-    const endNave = [[11, 11, 20, 20], [12, 12, 20, 21], [13, 47, 0, 0], [13, 13, 1, 22], [14, 14, 1, 23], [15, 15, 20, 24], [16, 16, 21, 25], [17, 17, 22, 26], [18, 18, 23, 27], [19, 19, 24, 28], [20, 20, 25, 29], [21, 21, 26, 30], [21, 21, 43, 43], [22, 22, 27, 44], [23, 23, 28, 45], [24, 24, 29, 46], [25, 25, 30, 47], [26, 26, 31, 48], [27, 27, 32, 49], [28, 28, 33, 50], [29, 29, 34, 51], [30, 30, 35, 52], [31, 31, 34, 51], [32, 32, 33, 50], [33, 33, 32, 49], [34, 34, 31, 48], [35, 35, 30, 47], [36, 36, 29, 46], [37, 37, 28, 45], [38, 38, 27, 44], [39, 39, 26, 30], [39, 39, 43, 43], [40, 40, 25, 29], [41, 41, 24, 28], [42, 42, 23, 27], [43, 43, 22, 26], [44, 44, 21, 25], [45, 45, 20, 24], [46, 46, 1, 23], [47, 47, 1, 22], [48, 48, 20, 21], [49, 49, 20, 20]];
-    const tower = [[11, 49, 0, 0], [11, 12, 1, 60], [22, 23, 1, 60], [37, 38, 1, 60], [48, 49, 1, 60]];
-    const layers = [
-      [[26, 34, 0, 6], [26, 27, 7, 19], [27, 27, 20, 20], [28, 28, 17, 21], [29, 29, 18, 22], [30, 30, 19, 23], [31, 31, 18, 22], [32, 32, 17, 21], [33, 34, 7, 19], [33, 33, 20, 20]],
-      // 119
-      arch(25, 35, 19),
-      // 118
-      arch(24, 36, 19),
-      // 117
-      arch(23, 37, 19),
-      // 116
-      arch(22, 38, 19),
-      // 115
-      arch(22, 38, 19),
-      // 114
-      arch(22, 38, 19),
-      // 113
-      arch(22, 38, 19),
-      // 112
-      endOfChor,
-      // 111
-      endOfChor,
-      // 110
-      arch(21, 39, 19).concat([[29, 31, 34, 35]]),
-      // 109
-      arch(20, 40, 19).concat([[29, 31, 35, 36]]),
-      // 108
-      arch(19, 41, 19).concat([[29, 31, 36, 37]]),
-      // 107
-      arch(18, 42, 19).concat([[29, 31, 37, 38]]),
-      // 106
-      arch(17, 43, 19).concat([[29, 31, 38, 39]]),
-      // 105
-      arch(16, 44, 19).concat([[29, 31, 39, 40]]),
-      // 104
-      arch(15, 45, 19).concat([[29, 31, 40, 41]]),
-      // 103
-      endNave,
-      navePilar,
-      // 104
-      navePilar,
-      // 103
-      nave,
-      nave,
-      nave,
-      nave,
-      nave,
-      nave,
-      //97
-      navePilar,
-      navePilar,
-      //95
-      nave,
-      nave,
-      nave,
-      nave,
-      nave,
-      nave,
-      //89
-      navePilar,
-      navePilar,
-      //87
-      nave,
-      nave,
-      nave,
-      nave,
-      nave,
-      nave,
-      //81
-      navePilar,
-      navePilar,
-      // 79
-      nave,
-      nave,
-      nave,
-      nave,
-      nave,
-      nave,
-      // 73
-      navePilar,
-      navePilar,
-      // 71
-      nave,
-      nave,
-      nave,
-      nave,
-      nave,
-      nave,
-      // 55
-      navePilar,
-      navePilar,
-      // 53
-      nave,
-      nave,
-      nave,
-      nave,
-      nave,
-      nave,
-      // 47
-      navePilar,
-      navePilar,
-      // 45
-      nave,
-      nave,
-      nave,
-      nave,
-      nave,
-      nave,
-      // 39
-      navePilar,
-      navePilar,
-      // 37
-      nave,
-      nave,
-      nave,
-      nave,
-      nave,
-      nave,
-      // 31
-      navePilar,
-      navePilar,
-      // 29
-      nave,
-      nave,
-      nave,
-      nave,
-      nave,
-      nave,
-      // 23
-      navePilar,
-      navePilar,
-      // 21
-      nave,
-      nave,
-      nave,
-      nave,
-      nave,
-      nave,
-      // 15
-      navePilar,
-      navePilar,
-      // 13
-      nave,
-      nave,
-      nave,
-      nave,
-      // 9
-      endNave,
-      //8
-      [[11, 49, 0, 0], [11, 12, 1, 60], [13, 21, 23, 60], [22, 23, 1, 60], [24, 36, 23, 46], [37, 38, 1, 60], [39, 47, 23, 60], [48, 49, 1, 60]],
-      //7
-      tower,
-      tower,
-      tower,
-      tower,
-      //3
-      [[11, 49, 0, 0], [11, 13, 1, 60], [13, 15, 1, 46], [13, 13, 47, 60], [14, 14, 55, 60], [15, 15, 56, 60], [16, 18, 7, 23], [16, 18, 31, 46], [16, 16, 55, 60], [17, 17, 47, 60], [18, 18, 55, 60], [19, 23, 1, 46], [19, 19, 56, 60], [20, 20, 55, 60], [21, 23, 1, 60], [24, 26, 1, 46], [27, 33, 7, 27], [27, 27, 28, 29], [27, 27, 33, 46], [28, 28, 28, 28], [28, 28, 34, 46], [29, 31, 35, 46], [32, 32, 28, 28], [32, 32, 34, 46], [33, 33, 28, 29], [33, 33, 33, 46], [34, 36, 1, 46], [37, 39, 1, 60], [40, 41, 1, 46], [40, 40, 55, 60], [41, 41, 56, 60], [42, 44, 7, 23], [42, 44, 31, 46], [42, 42, 55, 60], [43, 43, 47, 60], [44, 44, 55, 60], [45, 47, 1, 46], [45, 45, 56, 60], [46, 46, 55, 60], [47, 47, 47, 60], [48, 49, 1, 60]],
-      //2
-      [[11, 49, 0, 0], [11, 13, 1, 60], [14, 14, 5, 23], [14, 14, 28, 46], [14, 14, 55, 60], [15, 15, 8, 23], [15, 15, 31, 46], [15, 15, 56, 60], [16, 16, 10, 23], [16, 16, 33, 46], [16, 16, 55, 60], [17, 17, 11, 23], [17, 17, 34, 60], [18, 18, 10, 23], [18, 18, 33, 46], [18, 18, 55, 60], [19, 19, 8, 23], [19, 19, 31, 46], [19, 19, 56, 60], [20, 20, 5, 23], [20, 20, 28, 46], [20, 20, 55, 60], [21, 23, 1, 60], [24, 24, 1, 46], [25, 25, 5, 46], [26, 26, 8, 29], [26, 26, 33, 46], [27, 27, 11, 28], [27, 27, 34, 46], [28, 28, 13, 27], [28, 28, 35, 46], [29, 29, 14, 26], [29, 29, 36, 46], [30, 30, 15, 26], [30, 30, 36, 46], [31, 31, 14, 26], [31, 31, 36, 46], [32, 32, 13, 27], [32, 32, 35, 46], [33, 33, 11, 28], [33, 33, 34, 46], [34, 34, 8, 29], [34, 34, 33, 46], [35, 35, 5, 46], [36, 36, 1, 46], [37, 39, 1, 60], [40, 40, 5, 23], [40, 40, 28, 46], [40, 40, 55, 60], [41, 41, 8, 23], [41, 41, 31, 46], [41, 41, 56, 60], [42, 42, 10, 23], [42, 42, 33, 46], [42, 42, 55, 60], [43, 43, 11, 23], [43, 43, 34, 60], [44, 44, 10, 23], [44, 44, 33, 46], [44, 44, 55, 60], [45, 45, 8, 23], [45, 45, 31, 46], [45, 45, 56, 60], [46, 46, 5, 23], [46, 46, 28, 46], [46, 46, 55, 60], [47, 49, 1, 60]],
-      //1
-      [[11, 12, 0, 60]].concat(empty(13), full(14), empty(15), full(16), empty(17), full(18), empty(19), full(20), empty(21), [[22, 23, 0, 60]], emptyM(24), fullM(25), emptyM(26), fullM(27), emptyM(28), fullM(29), emptyM(30), fullM(31), emptyM(32), fullM(33), emptyM(34), fullM(35), emptyM(36), [[37, 38, 0, 60]], empty(39), full(40), empty(41), full(42), empty(43), full(44), empty(45), full(46), empty(47), [[48, 49, 0, 60]])
-    ];
-    const stones = [];
-    let z = 120;
-    for (const layer of layers) {
-      for (const wall of layer) {
-        for (let y = wall[2]; y <= wall[3]; y += 1) {
-          for (let x = wall[0]; x <= wall[1]; x += 1) {
-            stones.push({ x, y, z });
-          }
-        }
-      }
-      z -= 1;
-    }
-    return stones;
-  }
-
-  // cathedral-builder/js/cathedral.js
-  var CATHEDRAL_WIDTH = 830;
-  var CATHEDRAL_HEIGHT = 630;
-  var VANISHING_POINT = { x: 965, y: 0 };
-  var STONE = { x: 10, y: 10, z: 0.25 };
-  var COLORS = { light: "#FFDDCA", mid: "#876552", dark: "#411F0C" };
-  var LAYERS = [
-    { zOffset: 110, from: 0 },
-    { zOffset: 90, from: 800 },
-    { zOffset: 50, from: 5500 },
-    { zOffset: 0, from: 16e3 }
+  var SEASONS = [
+    { name: 'Spring', note: '🌸 Spring pilgrims: alms ×1.6.', mul: { alms: 1.6 } },
+    { name: 'Summer', note: '☀️ Long summer days: raising walls ×1.35.', mul: { build: 1.35 } },
+    { name: 'Autumn', note: '🍂 Autumn workshops: dressing stone ×1.35.', mul: { dress: 1.35 } },
+    { name: 'Winter', note: '❄️ Winter frost: quarrying ×0.6, but alms ×1.3.', mul: { quarry: 0.6, alms: 1.3 } }
   ];
-  var BACKGROUND_STONES_PER_FRAME = 400;
-  function project(x, y, z) {
-    const depth = Math.log10(1 + z / 10);
-    return [x - depth * (x - VANISHING_POINT.x), y - depth * (y - VANISHING_POINT.y)];
-  }
-  function face(ctx, points, fill, stroke) {
-    ctx.beginPath();
-    ctx.moveTo(points[0][0], points[0][1]);
-    for (let i = 1; i < points.length; i++) ctx.lineTo(points[i][0], points[i][1]);
-    ctx.closePath();
-    ctx.fillStyle = fill;
-    ctx.strokeStyle = stroke;
-    ctx.fill();
-    ctx.stroke();
-  }
-  function drawStone(ctx, stone, zOffset) {
-    const x = stone.x * STONE.x;
-    const y = CATHEDRAL_HEIGHT - stone.y * STONE.y;
-    const z = (stone.z - zOffset) * STONE.z;
-    const w = STONE.x, h = STONE.y, d = STONE.z;
-    const fTL = project(x, y - h, z), fDL = project(x, y, z);
-    const fDR = project(x + w, y, z), fTR = project(x + w, y - h, z);
-    const bTL = project(x, y - h, z + d), bDL = project(x, y, z + d);
-    const bDR = project(x + w, y, z + d), bTR = project(x + w, y - h, z + d);
-    face(ctx, [fTL, fDL, fDR, fTR], COLORS.light, COLORS.mid);
-    if (y - h / 2 > VANISHING_POINT.y) face(ctx, [fTL, fTR, bTR, bTL], COLORS.light, COLORS.mid);
-    else face(ctx, [fDL, bDL, bDR, fDR], COLORS.mid, COLORS.dark);
-    if (x + w / 2 > VANISHING_POINT.x) face(ctx, [fDL, bDL, bTL, fTL], COLORS.light, COLORS.mid);
-    else face(ctx, [fTR, fDR, bDR, bTR], COLORS.mid, COLORS.dark);
-  }
-  var cathedral = {
-    stones: buildBlueprint(),
-    built: 0,
-    // number of stones laid
-    resolution: 1,
-    // pixels per unit of the off-screen canvases
-    layers: LAYERS.map((l) => ({ ...l, canvas: null, ctx: null, rendered: 0 })),
-    get total() {
-      return this.stones.length;
-    },
-    init() {
-      for (const layer of this.layers) {
-        layer.canvas = document.createElement("canvas");
-        layer.ctx = layer.canvas.getContext("2d");
-      }
-      this.setResolution(1, true);
-    },
-    // Change the off-screen resolution (re-renders lazily)
-    setResolution(r, force) {
-      if (!force && r === this.resolution) return;
-      this.resolution = r;
-      for (const layer of this.layers) {
-        layer.canvas.width = Math.ceil(CATHEDRAL_WIDTH * r);
-        layer.canvas.height = Math.ceil(CATHEDRAL_HEIGHT * r);
-        layer.rendered = 0;
-        this.prepareContext(layer);
-      }
-    },
-    prepareContext(layer) {
-      const ctx = layer.ctx;
-      ctx.setTransform(this.resolution, 0, 0, this.resolution, 0, 0);
-      ctx.lineWidth = 1;
-      ctx.lineJoin = "miter";
-    },
-    clear() {
-      this.built = 0;
-      for (const layer of this.layers) {
-        layer.ctx.setTransform(1, 0, 0, 1, 0, 0);
-        layer.ctx.clearRect(0, 0, layer.canvas.width, layer.canvas.height);
-        layer.rendered = 0;
-        this.prepareContext(layer);
-      }
-    },
-    // Lay new stones (returns how many were really laid)
-    build(nb) {
-      const real = Math.max(0, Math.min(nb, this.total - this.built));
-      this.built += real;
-      return real;
-    },
-    catchUp(layer, max) {
-      const end = Math.min(this.built, layer.rendered + max);
-      for (let i = layer.rendered; i < end; i++) drawStone(layer.ctx, this.stones[i], layer.zOffset);
-      layer.rendered = end;
-    },
-    layerFor(stonesBuilt) {
-      let current = this.layers[0];
-      for (const layer of this.layers) if (stonesBuilt >= layer.from) current = layer;
-      return current;
-    },
-    // Draw the cathedral with its top-left corner at (x, y) in the current transform
-    draw(ctx, x, y, layer) {
-      this.catchUp(layer, Infinity);
-      for (const other of this.layers) if (other !== layer) this.catchUp(other, BACKGROUND_STONES_PER_FRAME);
-      ctx.drawImage(layer.canvas, x, y, CATHEDRAL_WIDTH, CATHEDRAL_HEIGHT);
-    }
-  };
+  var STAGES = [
+    { at: 0, name: 'Foundations', reward: 0 },
+    { at: 0.06, name: 'The Choir', reward: 60 },
+    { at: 0.22, name: 'The Nave', reward: 140 },
+    { at: 0.48, name: 'The Transept', reward: 280 },
+    { at: 0.62, name: 'Twin Towers', reward: 500 },
+    { at: 0.88, name: 'Spire & Rose Window', reward: 800 },
+    { at: 1, name: 'Consecrated!', reward: 1200 }
+  ];
+  var CREWS = [
+    { id: 'quarrymen', icon: '⛏️', name: 'Quarrymen', base: 12, desc: function () { return '+' + fmt(rate('quarry')) + ' rough stone /s each'; } },
+    { id: 'cutters', icon: '🪚', name: 'Stone cutters', base: 18, desc: function () { return 'dress ' + fmt(rate('dress')) + ' rough /s each into blocks'; } },
+    { id: 'masons', icon: '🧱', name: 'Masons', base: 26, desc: function () { return 'lay ' + fmt(rate('build')) + ' blocks /s each'; } },
+    { id: 'almoners', icon: '🕯️', name: 'Almoners', base: 36, desc: function () { return '+' + fmt(rate('alms')) + ' gold /s each'; } }
+  ];
+  var UPGRADES = [
+    { id: 'picks', icon: '⛏️', name: 'Iron picks', cost: 60, kind: 'quarry', mul: 2, desc: 'Quarrying ×2 (clicks and quarrymen).' },
+    { id: 'saws', icon: '🪚', name: 'Frame saws', cost: 90, kind: 'dress', mul: 2, desc: 'Dressing stone ×2.' },
+    { id: 'crane', icon: '🏗️', name: 'Treadwheel crane', cost: 130, kind: 'build', mul: 2, desc: 'Raising walls ×2.' },
+    { id: 'bells', icon: '🔔', name: 'Choir bells', cost: 80, kind: 'alms', mul: 2, desc: 'Alms ×2.' },
+    { id: 'carts', icon: '🐴', name: 'Horse carts', cost: 380, kind: 'quarry', mul: 2, needs: 'picks', desc: 'Quarrying ×2 again.' },
+    { id: 'mill', icon: '💧', name: 'Water-powered mill', cost: 540, kind: 'dress', mul: 2, needs: 'saws', desc: 'Dressing stone ×2 again.' },
+    { id: 'buttress', icon: '🌉', name: 'Flying buttresses', cost: 760, kind: 'build', mul: 2, needs: 'crane', desc: 'Raising walls ×2 again, and they look splendid.' },
+    { id: 'road', icon: '🛤️', name: 'Pilgrim road', cost: 480, kind: 'alms', mul: 2, needs: 'bells', desc: 'Alms ×2 again.' },
+    { id: 'guild', icon: '🎨', name: 'Stained-glass guild', cost: 1300, kind: 'all', mul: 1.5, desc: 'Every job ×1.5. The windows glow.' },
+    { id: 'winch', icon: '⚙️', name: 'Great winches', cost: 1900, kind: 'quarry', mul: 2, needs: 'carts', desc: 'Quarrying ×2 again.' },
+    { id: 'chisels', icon: '💎', name: 'Tempered chisels', cost: 2400, kind: 'dress', mul: 2, needs: 'mill', desc: 'Dressing stone ×2 again.' },
+    { id: 'masters', icon: '👑', name: 'Master masons', cost: 3200, kind: 'build', mul: 2, needs: 'buttress', desc: 'Raising walls ×2 again.' },
+    { id: 'relic', icon: '✨', name: 'A famous relic', cost: 2200, kind: 'alms', mul: 2, needs: 'road', desc: 'Alms ×2 again. Pilgrims queue around the square.' },
+    { id: 'charter', icon: '📜', name: 'Royal charter', cost: 5600, kind: 'all', mul: 2, needs: 'guild', desc: 'Every job ×2. The crown pays its respects.' }
+  ];
 
-  // cathedral-builder/js/audio.js
-  var MUTE_KEY = "cathedral-builder:muted";
-  var BPM = 110;
-  var NOTE_BASE = { C: 32.7, Db: 34.6, D: 36.7, Eb: 38.9, E: 41.2, F: 43.6, Gb: 46.2, G: 49, Ab: 51.9, A: 55, Bb: 58.3, B: 61.7 };
-  function noteToFrequency(note) {
-    const octave = parseInt(note.slice(-1), 10);
-    return Math.round(NOTE_BASE[note.slice(0, -1)] * Math.pow(2, octave));
+  var rngState = 123456789;
+  function rand() { rngState = (rngState * 1103515245 + 12345) % 2147483648; return rngState / 2147483648; }
+  function fmt(n) {
+    if (n >= 10000) return Math.round(n).toLocaleString('en-GB');
+    if (n >= 100) return String(Math.round(n));
+    if (n >= 10) return (Math.round(n * 10) / 10).toString().replace(/\.0$/, '');
+    return (Math.round(n * 100) / 100).toString().replace(/\.?0+$/, '') || '0';
   }
-  function createSong() {
-    const restBar = ["r", 4];
-    const a1Am = ["A2", 0.5, "C3", 0.5, "E3", 0.5, "E3", 1.5, "C3", 1];
-    const a1Bdim = ["B2", 0.5, "D3", 0.5, "F3", 0.5, "F3", 1.5, "B2", 1];
-    const a1Dm = ["D3", 0.5, "F3", 0.5, "A3", 0.5, "F3", 1.5, "F2", 1];
-    const a1E7 = ["E2", 0.5, "Ab2", 0.5, "B2", 0.5, "B2", 1.5, "E3", 1];
-    const a1F = ["F2", 0.5, "A2", 0.5, "C3", 0.5, "C3", 1.5, "F3", 1];
-    const a1 = [
-      a1Am,
-      a1Bdim,
-      a1Am,
-      a1Bdim,
-      a1Am,
-      a1Bdim,
-      a1Am,
-      a1Bdim,
-      a1E7,
-      a1F,
-      a1E7,
-      a1Am,
-      a1Am,
-      a1Dm,
-      a1Am,
-      a1Dm,
-      a1Am,
-      a1E7,
-      ["A2", 0.5, "C3", 0.5, "E3", 0.5, "A3", 0.5, "C4", 1, "A3", 1]
-    ];
-    const a2Am = ["r", 1.5, "A3", 1.5], a2Bdim = ["r", 1.5, "B3", 1.5], a2Dm = ["r", 1.5, "A3", 1.5];
-    const a2E7 = ["r", 1.5, "E3", 1.5], a2F = ["r", 1.5, "F3", 1.5];
-    const a2 = [
-      a2Am,
-      a2Bdim,
-      a2Am,
-      a2Bdim,
-      a2Am,
-      a2Bdim,
-      a2Am,
-      a2Bdim,
-      a2E7,
-      a2F,
-      a2E7,
-      a2Am,
-      a2Am,
-      a2Dm,
-      a2Am,
-      a2Dm,
-      a2Am,
-      a2E7,
-      restBar
-    ];
-    const a3Am = ["r", 1.5, "C4", 1.5], a3Bdim = ["r", 1.5, "D4", 1.5], a3Dm = ["r", 1.5, "D4", 1.5];
-    const a3E7 = ["r", 1.5, "Ab3", 1.5], a3F = ["r", 1.5, "A3", 1.5];
-    const a3 = [
-      a3Am,
-      a3Bdim,
-      a3Am,
-      a3Bdim,
-      a3Am,
-      a3Bdim,
-      a3Am,
-      a3Bdim,
-      a3E7,
-      a3F,
-      a3E7,
-      a3Am,
-      a3Am,
-      a3Dm,
-      a3Am,
-      a3Dm,
-      a3Am,
-      a3E7,
-      restBar
-    ];
-    const bAm = ["A1", 1.5, "A1", 1.5, "A1", 1], bDm = ["F2", 1.5, "F2", 1.5, "F2", 1], bE7 = ["E2", 1.5, "E2", 1.5, "E2", 1];
-    const bass = [
-      restBar,
-      restBar,
-      restBar,
-      restBar,
-      restBar,
-      restBar,
-      restBar,
-      restBar,
-      restBar,
-      restBar,
-      restBar,
-      restBar,
-      bAm,
-      bDm,
-      bAm,
-      bDm,
-      bAm,
-      bE7,
-      ["A1", 4]
-    ];
-    const lead = [
-      restBar,
-      restBar,
-      restBar,
-      ["r", 2.5, "E4", 0.5, "A4", 0.5, "Ab4", 0.5],
-      ["B4", 1.5, "C5", 1, "E4", 0.5, "C5", 0.5, "B4", 0.5],
-      ["Ab4", 1.5, "A4", 1, "C5", 0.5, "B4", 0.5, "Ab4", 0.5],
-      ["E4", 4],
-      ["r", 2.5, "E4", 0.5, "A4", 0.5, "Ab4", 0.5],
-      ["C5", 1.5, "B4", 1.5, "Gb4", 1],
-      ["A4", 3, "B4", 0.5, "A4", 0.5],
-      ["Ab4", 4],
-      ["r", 2.5, "E4", 0.5, "A4", 0.5, "B4", 0.5],
-      ["B4", 1.5, "C5", 1.5, "A4", 1],
-      ["D5", 3, "B4", 0.75, "A4", 0.25],
-      ["C5", 3, "D5", 0.5, "C5", 0.5],
-      ["B4", 2.5, "E4", 0.5, "A4", 0.5, "B4", 0.5],
-      ["B4", 1.5, "C5", 1.5, "B4", 0.5, "A4", 0.5],
-      ["Ab4", 1.5, "A4", 0.25, "Ab4", 0.25, "Gb4", 1, "Ab4", 1],
-      ["A4", 4]
-    ];
-    return [
-      { bars: a1, volume: 0.85 },
-      { bars: a2, volume: 0.85 },
-      { bars: a3, volume: 0.85 },
-      { bars: bass, volume: 0.9 },
-      { bars: lead, volume: 0.8 }
-    ];
-  }
-  function volumeToGain(v2) {
-    if (v2 <= 0) return 0;
-    if (v2 >= 1) return 1;
-    return Math.pow(10, (v2 - 1) * 3);
-  }
-  function applyADSR(env, param, start, duration) {
-    const a = env.a || 1e-4, d = env.d || 1e-4, s = env.s || 1e-4, r = env.r || 1e-4;
-    const min = env.min || 1e-4, max = env.max || 1;
-    param.setValueAtTime(min, start);
-    if (duration <= a) {
-      param.exponentialRampToValueAtTime(Math.max(1e-4, max * duration / a), start + duration);
-    } else if (duration <= a + d) {
-      param.exponentialRampToValueAtTime(max, start + a);
-      param.exponentialRampToValueAtTime(Math.max(1e-4, max * s * d / duration), start + duration);
-    } else {
-      param.exponentialRampToValueAtTime(max, start + a);
-      param.exponentialRampToValueAtTime(max * s, start + a + d);
-      param.setValueAtTime(max * s, start + duration);
-    }
-    param.exponentialRampToValueAtTime(min, start + duration + r);
-  }
-  var music = {
-    ctx: null,
-    master: null,
-    muted: false,
-    playing: false,
-    tracks: createSong(),
-    nextBar: 0,
-    nextBarStart: 0,
-    nextBarTrigger: 0,
-    init() {
-      try {
-        this.muted = localStorage.getItem(MUTE_KEY) === "1";
-      } catch (e) {
-      }
-      document.addEventListener("visibilitychange", () => {
-        if (!this.ctx) return;
-        if (document.hidden) this.ctx.suspend();
-        else this.ctx.resume();
-      });
-    },
-    // Must be called from a user gesture
-    unlock() {
-      const AC = window.AudioContext || window.webkitAudioContext;
-      if (!AC) return;
-      if (!this.ctx) {
-        this.ctx = new AC();
-        this.master = this.ctx.createGain();
-        this.master.gain.value = this.muted ? 0 : 1;
-        this.master.connect(this.ctx.destination);
-      }
-      if (this.ctx.state === "suspended") this.ctx.resume();
-    },
-    setMuted(m) {
-      this.muted = m;
-      try {
-        localStorage.setItem(MUTE_KEY, m ? "1" : "0");
-      } catch (e) {
-      }
-      if (this.master) this.master.gain.setValueAtTime(m ? 0 : 1, this.ctx.currentTime);
-    },
-    start() {
-      if (!this.ctx) return;
-      this.playing = true;
-      this.nextBar = 0;
-      this.nextBarStart = this.ctx.currentTime + 0.05;
-      this.nextBarTrigger = 0;
-    },
-    // Play one note with the original triangle synth
-    note(freq, start, duration, volume) {
-      const ctx = this.ctx;
-      const osc = ctx.createOscillator();
-      osc.type = "triangle";
-      osc.frequency.setValueAtTime(freq, start);
-      const env = ctx.createGain();
-      applyADSR({ a: 0.02, d: 0.5, s: 0.2, r: 0.15, min: 0, max: volume }, env.gain, start, duration);
-      const vol = ctx.createGain();
-      vol.gain.value = volumeToGain(volume) * 0.04;
-      osc.connect(env);
-      env.connect(vol);
-      vol.connect(this.master);
-      osc.start(start);
-      osc.stop(start + duration + 0.2);
-    },
-    // Called every frame: schedules the next bar shortly before it starts
-    update() {
-      if (!this.playing || !this.ctx || this.ctx.state !== "running") return;
-      if (this.ctx.currentTime < this.nextBarTrigger) return;
-      const beat = 60 / BPM;
-      if (this.nextBarStart < this.ctx.currentTime) this.nextBarStart = this.ctx.currentTime + 0.05;
-      for (const track of this.tracks) {
-        const bar = track.bars[this.nextBar % track.bars.length];
-        let t = this.nextBarStart;
-        for (let i = 0; i < bar.length; i += 2) {
-          const duration = bar[i + 1] * beat;
-          if (bar[i] !== "r") this.note(noteToFrequency(bar[i]), t, duration, track.volume);
-          t += duration;
-        }
-      }
-      this.nextBar += 1;
-      this.nextBarTrigger = this.nextBarStart + 3 * beat;
-      this.nextBarStart += 4 * beat;
-    }
-  };
+  function store(k, v) { try { if (v === undefined) return localStorage.getItem('cathedral-builder:' + k); localStorage.setItem('cathedral-builder:' + k, v); } catch (e) { return null; } }
+  function unstore(k) { try { localStorage.removeItem('cathedral-builder:' + k); } catch (e) {} }
 
-  // cathedral-builder/js/game.js
-  var FONT = '"Times New Roman", Times, serif';
-  var LIGHT = "#FFDDCA";
-  var DARK = "#411F0C";
-  var GREY = "#411F0C77";
-  var START_YEAR = 1200;
-  var END_YEAR = 1300;
-  var MONTH_MS = 200;
-  var PANEL_W = 560;
-  var PANEL_H = 420;
-  var HUD_WIDE = { w: 880, h: 62 };
-  var HUD_TALL = { w: 520, h: 112 };
-  var TITLE_W = 640;
-  var TITLE_H = 720;
-  var v = {};
-  function resetVariables() {
-    Object.assign(v, {
-      rockStock: 0,
-      stoneStock: 0,
-      goldStock: 0,
-      stoneBuilt: 0,
-      rockSpeed: 1e3,
-      stoneSpeed: 1e3,
-      goldSpeed: 1e3,
-      rockProduction: 1,
-      stoneProduction: 10,
-      goldProduction: 1,
-      rockAutoClickUntil: 0,
-      stoneAutoClickUntil: 0,
-      goldAutoClickUntil: 0,
-      buildAutoClickUntil: 0,
-      buildSpeed: 1,
-      year: START_YEAR,
-      month: 1,
-      level: 1,
-      levelGoal: 50,
-      levelGoldReward: 1
-    });
-  }
-  resetVariables();
-  v.unlockPhase = 0;
-  v.unlockTime = 0;
-  var layout = { portrait: false };
-  var lastMonthChange = 0;
-  var lastBuild = 0;
-  var finishedYear = 0;
-  var bonuses = [];
-  var particles = [];
-  var fmt = (n) => Math.floor(n).toLocaleString("en-US");
-  var rnd = (min, max) => Math.random() * (max - min) + min;
-  var rndInt = (min, max) => Math.floor(Math.random() * (max - min) + min);
-  var pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
-  var ROW_Y = { build: 45, rock: 155, stone: 265, gold: 375 };
-  var stocks = [
-    { id: "rock", label: "ROCK", x: 50, y: ROW_Y.rock, phase: 1 },
-    { id: "stone", label: "STONE", x: 50, y: ROW_Y.stone, phase: 2 },
-    { id: "gold", label: "GOLD", x: 50, y: ROW_Y.gold, phase: 6 }
-  ];
-  stocks.forEach((s) => {
-    s.w = 100;
-    s.h = 90;
-  });
-  var workers = [
-    { id: "rock", label: "DIG", x: 200, y: ROW_Y.rock, phase: 1 },
-    { id: "stone", label: "CUT", x: 200, y: ROW_Y.stone, phase: 2 },
-    { id: "gold", label: "BEG", x: 200, y: ROW_Y.gold, phase: 6 }
-  ];
-  workers.forEach((w) => {
-    w.w = 170;
-    w.h = 90;
-    w.started = false;
-    w.startTime = 0;
-    w.progress = 0;
-  });
-  var boosters = [
-    { id: "upgradeRock", label: "UPGRADE", x: 362.5, y: ROW_Y.rock, w: 125, phase: 6 },
-    { id: "upgradeStone", label: "UPGRADE", x: 362.5, y: ROW_Y.stone, w: 125, phase: 6 },
-    { id: "upgradeGold", label: "UPGRADE", x: 362.5, y: ROW_Y.gold, w: 125, phase: 6 },
-    { id: "boosterRock", label: "AUTO CLICK", x: 497.5, y: ROW_Y.rock, w: 125, phase: 7 },
-    { id: "boosterStone", label: "AUTO CLICK", x: 497.5, y: ROW_Y.stone, w: 125, phase: 7 },
-    { id: "boosterGold", label: "AUTO CLICK", x: 497.5, y: ROW_Y.gold, w: 125, phase: 7 },
-    { id: "boosterBuild", label: "AUTO CLICK", x: 430, y: ROW_Y.build, w: 260, phase: 8 }
-  ];
-  boosters.forEach((b) => {
-    b.h = 90;
-    b.goldNeeded = 1;
-    b.disabled = true;
-  });
-  var buildButton = { x: 142.5, y: ROW_Y.build, w: 285, h: 90, phase: 3 };
-  var playButton = { x: TITLE_W / 2, y: 330, w: 240, h: 76 };
-  var gameOverBox = { x: PANEL_W / 2, y: PANEL_H / 2, w: 520, h: 400 };
-  function computeLayout(w, h) {
-    const m = Math.max(8, Math.min(w, h) * 0.025);
-    const muteSpace = 56;
-    const portrait = w / h < 1.15;
-    layout = { portrait, w, h, m };
-    if (!portrait) {
-      const sh = Math.min((w - 2 * m - muteSpace) / HUD_WIDE.w, 1.2, h * 0.1 / HUD_WIDE.h);
-      engine.setGroup("hud", m, m, sh);
-      const top = m + HUD_WIDE.h * sh + m * 0.5;
-      const H = h - top - m, W = w - 2 * m, gap = m;
-      const sp = Math.min(H / PANEL_H, (W - gap) * 0.44 / PANEL_W, 1.35);
-      const sc = Math.min(H / CATHEDRAL_HEIGHT, (W - gap - PANEL_W * sp) / CATHEDRAL_WIDTH, 1.6);
-      const total = PANEL_W * sp + gap + CATHEDRAL_WIDTH * sc;
-      const x0 = (w - total) / 2;
-      engine.setGroup("panel", x0, top + (H - PANEL_H * sp) / 2, sp);
-      engine.setGroup("cathedral", x0 + PANEL_W * sp + gap, top + (H - CATHEDRAL_HEIGHT * sc) / 2, sc);
-    } else {
-      const sh = Math.min((w - 2 * m - muteSpace) / HUD_TALL.w, 1.3, h * 0.12 / HUD_TALL.h);
-      engine.setGroup("hud", m, m, sh);
-      const top = m + HUD_TALL.h * sh;
-      const H = h - top - m, W = w - 2 * m;
-      const sc = Math.min(W / CATHEDRAL_WIDTH, H * 0.5 / CATHEDRAL_HEIGHT);
-      const sp = Math.min(W / PANEL_W, (H - CATHEDRAL_HEIGHT * sc - m) / PANEL_H, 1.35);
-      const catH = CATHEDRAL_HEIGHT * sc, panH = PANEL_H * sp;
-      const spare = Math.max(0, H - catH - panH) / 3;
-      engine.setGroup("cathedral", (w - CATHEDRAL_WIDTH * sc) / 2, top + spare, sc);
-      engine.setGroup("panel", (w - PANEL_W * sp) / 2, top + spare * 2 + catH, sp);
-    }
-    const so = Math.min(1.3, (w - 2 * m) / 640, (h - 2 * m) / 400);
-    engine.setGroup("overlay", (w - 640 * so) / 2, (h - 400 * so) / 2, so);
-    const c = engine.groups.cathedral;
-    const cx = c.x + CATHEDRAL_WIDTH * c.scale / 2;
-    const cy = c.y + CATHEDRAL_HEIGHT * c.scale / 2;
-    const cardScale = Math.min(
-      so,
-      1.1,
-      CATHEDRAL_WIDTH * c.scale * 1.05 / 640,
-      2 * (w - m - cx) / 640,
-      2 * (cx - m) / 640
-    );
-    engine.setGroup("card", cx - 320 * cardScale, cy - 110 * cardScale, cardScale);
-    const st = Math.min((w - 2 * m) / TITLE_W, (h - 2 * m) / TITLE_H);
-    engine.setGroup("title", (w - TITLE_W * st) / 2, (h - TITLE_H * st) / 2, st);
-    const need = Math.max(c.scale, st * 0.5) * engine.dpr;
-    cathedral.setResolution(Math.min(2, Math.max(1, Math.ceil(need * 2) / 2)));
-  }
-  function text(ctx, str, x, y, size, align = "center", color = DARK, maxWidth) {
-    ctx.font = `${size}px ${FONT}`;
-    ctx.textAlign = align;
-    ctx.fillStyle = color;
-    if (maxWidth) ctx.fillText(str, x, y, maxWidth);
-    else ctx.fillText(str, x, y);
-  }
-  function box(ctx, b, lineWidth = 4) {
-    ctx.strokeStyle = DARK;
-    ctx.lineWidth = lineWidth;
-    ctx.strokeRect(b.x - b.w / 2, b.y - b.h / 2, b.w, b.h);
-  }
-  function veil(ctx, b) {
-    ctx.fillStyle = GREY;
-    ctx.fillRect(b.x - b.w / 2, b.y - b.h / 2, b.w, b.h);
-  }
-  function spawnParticles(group, x, y, nb, vxMin, vxMax) {
-    for (let i = 0; i < nb; i++) {
-      const size = rndInt(10, 20);
-      particles.push({
-        group,
-        x,
-        y,
-        size,
-        r: rndInt(55, 75),
-        g: rndInt(20, 40),
-        b: rndInt(0, 20),
-        a: 1,
-        vx: rnd(vxMin, vxMax),
-        vy: rnd(-10, 0)
-      });
-    }
-  }
-  function createBonus(type, nb) {
-    const b = {
-      type,
-      nb,
-      w: 100,
-      h: 50,
-      x: rndInt(250, 650),
-      y: 120,
-      vx: rnd(-3, 3) || 1,
-      vy: rnd(-3, 3) || 1
+  var legacy = Math.min(5, parseInt(store('completed') || '0', 10) || 0);
+  var S = null;         // stato partita
+  var running = false, paused = false, over = false;
+  var lastTs = 0, saveTimer = 0, toastTimer = 0;
+  var shopTab = 'crews';
+  var selectedMode = store('mode') || 'century';
+  if (!MODES[selectedMode]) selectedMode = 'century';
+  var muted = store('muted') === '1';
+  var reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  function freshState(mode) {
+    return {
+      mode: mode, rough: 0, blocks: 0, gold: 0, built: 0,
+      years: 0, stage: 0, crews: { quarrymen: 0, cutters: 0, masons: 0, almoners: 0 },
+      upgrades: {}, almsCd: 0, frenzy: 0, gargoyleIn: 40 + rand() * 30, gargoyleFor: 0,
+      clicks: 0, goldEarned: 0, endless: false, finished: false
     };
-    b.text = type === "autoclick" ? "AUTO CLICK" : `+${fmt(nb)} ${type.toUpperCase()}`;
-    bonuses.push(b);
   }
-  function bonusScale() {
-    const s = engine.groups.cathedral.scale;
-    return Math.max(1, 46 / (50 * s));
+  function season() { return SEASONS[Math.floor(S.years * 4) % 4]; }
+  function mul(kind) {
+    var m = MODES[S.mode].yieldMul * (1 + legacy * 0.1) * (S.frenzy > 0 ? 3 : 1);
+    var sm = season().mul[kind]; if (sm) m *= sm;
+    for (var i = 0; i < UPGRADES.length; i++) {
+      var u = UPGRADES[i];
+      if (S.upgrades[u.id] && (u.kind === kind || u.kind === 'all')) m *= u.mul;
+    }
+    return m;
   }
-  var logoPaths = {
-    umbrellaDown: "m 205.10691,165.3075 c 0,0 -0.35863,85.0167 0.70259,110.34558",
-    umbrellaUp: "m 205.10691,165.3075 c 0,0 -21.76814,-17.35005 -34.70011,-17.35005 -12.93197,0 -34.70011,17.35005 -34.70011,17.35005 0,0 -21.76815,-17.35005 -34.70012,-17.35005 -12.931969,0 -34.700107,17.35005 -34.700107,17.35005 0,0 11.114434,-48.94448 34.700107,-69.400229 23.58568,-20.455752 67.04061,-36.054153 104.10034,-34.700121 37.05974,1.354039 81.27067,23.221529 104.10033,43.37514 22.82966,20.15363 34.70013,60.72521 34.70013,60.72521 0,0 -21.76815,-17.35005 -34.70012,-17.35005 -12.93197,0 -34.70011,17.35005 -34.70011,17.35005 0,0 -21.76814,-17.35005 -34.70011,-17.35005 -12.93197,0 -34.70012,17.35005 -34.70012,17.35005 z",
-    D: "m 62.317745,265.53698 v -72.77286 c 0,0 20.255119,0.0492 28.619153,6.32809 8.364034,6.27866 14.776452,20.46694 14.718422,30.37475 -0.0584,9.90781 -6.406585,23.55881 -14.718422,29.74195 -8.31183,6.18313 -28.619153,6.32807 -28.619153,6.32807 z",
-    iDown: "m 120.0927,270.84804 c 0,0 -2.81801,19.23816 0,28.47634 0.70013,2.29525 1.78631,4.78289 4.08844,6.32807 3.25571,2.18522 12.26535,3.16404 12.26535,3.16404",
-    l1: "m 153.19642,212.86772 c 0,0 -2.818,41.38641 0,50.62459 0.70013,2.29525 1.78632,4.7829 4.08845,6.32808 3.2557,2.18522 12.26535,3.16404 12.26535,3.16404",
-    l2: "m 243.82091,247.70377 c 0,0 -2.818,41.38641 0,50.62459 0.70014,2.29525 1.78632,4.78289 4.08844,6.32807 3.25571,2.18523 12.26536,3.16404 12.26536,3.16404",
-    p: "m 186.16226,353.41499 v -63.28076 h 16.35381 c 0,0 9.21799,0.80571 12.26534,3.16404 3.04735,2.35833 4.08845,9.49211 4.08845,9.49211 v 15.82019 c 0,0 -1.78632,4.78289 -4.08845,6.32807 -3.25571,2.18522 -12.26534,3.16404 -12.26534,3.16404 h -16.35381",
-    e: "m 295.14667,248.6777 c 0,0 -11.18223,1.33408 -16.35371,0 -6.4644,-1.66759 -12.48876,-4.77544 -15.53611,-9.49212 -3.65682,-5.65999 -3.12917,-13.13784 0,-18.98422 2.21265,-4.13401 6.31848,-7.13437 11.44765,-8.8593 3.74971,-1.26102 8.48807,-1.21082 12.26529,0 5.34178,1.71236 10.05264,4.72529 12.26529,8.8593 2.08609,3.89759 0,12.02334 0,12.02334 h -36.79592",
-    u: "m 312.85192,250.64495 v 27.84353 c 0,0 1.04109,7.13378 4.08841,9.49211 3.04735,2.35833 7.95572,3.16405 12.26532,3.16404 4.30962,0 9.21798,-0.80571 12.26532,-3.16404 3.04736,-2.35833 3.39814,-6.19998 4.08846,-9.49211 1.7464,-8.32848 0,-27.84353 0,-27.84353",
-    iUp: "m 120.0927,260.58547 c -1.92732,0 -4.08846,-1.6725 -4.08846,-3.16404 0,-1.49154 2.16114,-3.16405 4.08846,-3.16405 1.92731,0 4.08844,1.67251 4.08844,3.16405 0,1.49154 -2.16113,3.16404 -4.08844,3.16404 z"
+  function rate(kind) { // per singola squadra, al secondo
+    var base = { quarry: 1.0, dress: 1.0, build: 2.0, alms: 0.45 }[kind];
+    return base * mul(kind);
+  }
+  function clickYield(kind) {
+    var base = { quarry: 3, dress: 3, build: 6, alms: 4 }[kind];
+    return base * mul(kind);
+  }
+  function crewCost(c) { return Math.ceil(c.base * Math.pow(1.16, S.crews[c.id])); }
+  function stageIndex() {
+    var p = S.built / GOAL, idx = 0;
+    for (var i = 0; i < STAGES.length; i++) if (p >= STAGES[i].at) idx = i;
+    return idx;
+  }
+
+  /* ---------- audio da codice ---------- */
+  var AC = null;
+  function audio() { if (!AC) { try { AC = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) {} } if (AC && AC.state === 'suspended') AC.resume(); return AC; }
+  function tone(freq, dur, type, vol, when, slide) {
+    if (muted) return; var ac = audio(); if (!ac) return;
+    var t = ac.currentTime + (when || 0), o = ac.createOscillator(), g = ac.createGain();
+    o.type = type || 'sine'; o.frequency.setValueAtTime(freq, t);
+    if (slide) o.frequency.exponentialRampToValueAtTime(Math.max(30, slide), t + dur);
+    g.gain.setValueAtTime(vol || 0.12, t); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    o.connect(g); g.connect(ac.destination); o.start(t); o.stop(t + dur + 0.02);
+  }
+  function noise(dur, vol, freq) {
+    if (muted) return; var ac = audio(); if (!ac) return;
+    var n = Math.floor(ac.sampleRate * dur), buf = ac.createBuffer(1, n, ac.sampleRate), d = buf.getChannelData(0);
+    for (var i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / n);
+    var src = ac.createBufferSource(); src.buffer = buf;
+    var f = ac.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = freq || 900;
+    var g = ac.createGain(); g.gain.value = vol || 0.1;
+    src.connect(f); f.connect(g); g.connect(ac.destination); src.start();
+  }
+  var sfx = {
+    quarry: function () { noise(0.09, 0.14, 500); tone(90, 0.1, 'triangle', 0.1, 0, 55); },
+    dress: function () { noise(0.05, 0.1, 2400); tone(1500 + Math.random() * 500, 0.06, 'square', 0.03); },
+    build: function () { tone(120, 0.14, 'triangle', 0.14, 0, 70); noise(0.08, 0.08, 700); },
+    alms: function () { tone(880, 0.5, 'sine', 0.09); tone(1320, 0.4, 'sine', 0.05, 0.02); },
+    buy: function () { tone(660, 0.09, 'triangle', 0.1); tone(990, 0.12, 'triangle', 0.1, 0.07); },
+    denied: function () { tone(180, 0.12, 'square', 0.05, 0, 140); },
+    stage: function () { [523, 659, 784].forEach(function (f, i) { tone(f, 0.35, 'triangle', 0.11, i * 0.11); }); },
+    gargoyle: function () { [1046, 1318, 1568, 2093].forEach(function (f, i) { tone(f, 0.22, 'sine', 0.09, i * 0.07); }); },
+    win: function () { [392, 523, 659, 784, 1046].forEach(function (f, i) { tone(f, 0.6, 'triangle', 0.12, i * 0.16); tone(f * 2, 0.4, 'sine', 0.04, i * 0.16); }); },
+    lose: function () { [392, 370, 349, 311].forEach(function (f, i) { tone(f, 0.45, 'triangle', 0.1, i * 0.22); }); }
   };
-  var logo = null;
-  function drawLogo(ctx) {
-    if (!logo) logo = Object.fromEntries(Object.entries(logoPaths).map(([k, d]) => [k, new Path2D(d)]));
-    ctx.fillStyle = LIGHT;
-    ctx.strokeStyle = DARK;
-    ctx.lineWidth = 4;
-    ctx.beginPath();
-    ctx.arc(200, 200, 200, 0, 2 * Math.PI);
-    ctx.fill();
-    ctx.stroke();
-    ctx.lineCap = "round";
-    ctx.strokeStyle = DARK;
-    ctx.fillStyle = "#a500e1";
-    ctx.lineWidth = 6;
-    ctx.stroke(logo.umbrellaDown);
-    ctx.lineWidth = 9;
-    ctx.fill(logo.umbrellaUp);
-    for (const k of ["umbrellaUp", "D", "l1", "p", "u", "iDown"]) ctx.stroke(logo[k]);
-    ctx.strokeStyle = "#a500e1";
-    for (const k of ["iUp", "l2", "e"]) ctx.stroke(logo[k]);
-    ctx.lineCap = "butt";
-  }
-  var titleScene = {
-    start() {
-      cathedral.clear();
-      cathedral.build(2382);
-    },
-    update() {
-      if (engine.clicked("title", playButton.x, playButton.y, playButton.w, playButton.h, 6)) startGame();
-    },
-    draw(ctx) {
-      clearScreen(ctx);
-      engine.use("title");
-      text(ctx, "CATHEDRAL", TITLE_W / 2, 115, 100, "center", DARK, TITLE_W - 20);
-      text(ctx, "BUILDER", TITLE_W / 2, 215, 100, "center", DARK, TITLE_W - 20);
-      text(ctx, "Can you build a cathedral in less than 100 years?", TITLE_W / 2, 262, 26, "center", DARK, TITLE_W - 20);
-      cathedral.draw(ctx, -347, 315, cathedral.layers[3]);
-      const b = playButton;
-      ctx.fillStyle = DARK;
-      ctx.fillRect(b.x - b.w / 2, b.y - b.h / 2, b.w, b.h);
-      text(ctx, "PLAY", b.x, b.y + 11, 34, "center", LIGHT);
-      engine.hover("title", b.x, b.y, b.w, b.h, 6);
-      ctx.save();
-      ctx.translate(TITLE_W / 2 - 30, 650 - 30);
-      ctx.scale(0.15, 0.15);
-      drawLogo(ctx);
-      ctx.restore();
+
+  /* ---------- azioni ---------- */
+  function addGold(n) { S.gold += n; S.goldEarned += n; }
+  function act(kind) {
+    if (!running || paused || over) return false;
+    var done = false;
+    if (kind === 'quarry') { S.rough += clickYield('quarry'); done = true; }
+    else if (kind === 'dress') {
+      var use = Math.min(S.rough, clickYield('dress'));
+      if (use > 0.01) { S.rough -= use; S.blocks += use * 2; done = true; }
+    } else if (kind === 'build') {
+      var lay = Math.min(S.blocks, clickYield('build'));
+      if (lay > 0.01) { S.blocks -= lay; S.built += lay; done = true; }
+    } else if (kind === 'alms') {
+      if (S.almsCd <= 0) { addGold(clickYield('alms')); S.almsCd = 6; done = true; }
     }
-  };
-  function startGame() {
-    cathedral.clear();
-    music.start();
-    engine.changeScene(mainScene);
+    if (done) { S.clicks++; sfx[kind](); afterChange(); }
+    else { sfx.denied(); }
+    return done;
   }
-  function clearScreen(ctx) {
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.fillStyle = LIGHT;
-    ctx.fillRect(0, 0, engine.canvas.width, engine.canvas.height);
+  function buyCrew(id) {
+    var c = CREWS.filter(function (x) { return x.id === id; })[0];
+    if (!c || S.gold < crewCost(c)) { sfx.denied(); return false; }
+    S.gold -= crewCost(c); S.crews[id]++; sfx.buy(); afterChange(); return true;
   }
-  function isOver() {
-    return v.year >= END_YEAR || v.stoneBuilt >= cathedral.total;
+  function buyUpgrade(id) {
+    var u = UPGRADES.filter(function (x) { return x.id === id; })[0];
+    if (!u || S.upgrades[id] || (u.needs && !S.upgrades[u.needs]) || S.gold < u.cost) { sfx.denied(); return false; }
+    S.gold -= u.cost; S.upgrades[id] = true; sfx.buy();
+    toast(u.icon + ' ' + u.name + ' — ' + u.desc); afterChange(); return true;
   }
-  function updateUnlockPhase(now) {
-    const clicked = engine.input.clicked;
-    if (v.unlockPhase === 0) {
-      if (clicked) v.unlockPhase = 0.1;
-    } else if (v.unlockPhase === 0.1) {
-      if (clicked) v.unlockPhase = 1;
-    } else if (v.unlockPhase === 1) {
-      if (v.rockStock >= 1) v.unlockPhase = 2;
-    } else if (v.unlockPhase === 2) {
-      if (v.stoneStock >= 1) v.unlockPhase = 3;
-    } else if (v.unlockPhase === 3) {
-      if (v.stoneBuilt >= 1) v.unlockPhase = 4;
-    } else if (v.unlockPhase === 4) {
-      if (v.stoneBuilt >= 20) {
-        v.unlockPhase = 5;
-        v.year = START_YEAR;
-        v.month = 1;
-        v.unlockTime = now;
+  function catchGargoyle() {
+    if (!S || S.gargoyleFor <= 0) return false;
+    S.gargoyleFor = 0; S.gargoyleIn = 45 + rand() * 35;
+    var roll = rand(), msg;
+    if (roll < 0.35) { var g = Math.round(40 + S.built / 18 + S.gold * 0.25); addGold(g); msg = '🗿 The gargoyle drops ' + fmt(g) + ' gold!'; }
+    else if (roll < 0.65) { S.frenzy = 15; msg = '🗿 Frenzy! Every job ×3 for 15 seconds!'; }
+    else if (roll < 0.85) { var b = Math.round(30 + S.built / 25); S.blocks += b; msg = '🗿 A cart of ' + fmt(b) + ' dressed blocks arrives!'; }
+    else if (MODES[S.mode].years !== Infinity && !S.endless) { S.years = Math.max(0, S.years - 3); msg = '🗿 Time bends: 3 years given back!'; }
+    else { var g2 = Math.round(60 + S.built / 15); addGold(g2); msg = '🗿 The gargoyle drops ' + fmt(g2) + ' gold!'; }
+    sfx.gargoyle(); toast(msg); announce(msg); afterChange();
+    return true;
+  }
+
+  /* ---------- simulazione ---------- */
+  function tick(dt) {
+    if (!S || over) return;
+    S.years += dt / YEAR_SECONDS;
+    if (S.almsCd > 0) S.almsCd -= dt;
+    if (S.frenzy > 0) S.frenzy -= dt;
+    // squadre: catena cava -> sbozza -> costruisci, limitata dalle scorte
+    S.rough += S.crews.quarrymen * rate('quarry') * dt;
+    var dressUse = Math.min(S.rough, S.crews.cutters * rate('dress') * dt);
+    S.rough -= dressUse; S.blocks += dressUse * 2;
+    var lay = Math.min(S.blocks, S.crews.masons * rate('build') * dt);
+    S.blocks -= lay; S.built += lay;
+    addGold(S.crews.almoners * rate('alms') * dt);
+    // gargoyle
+    if (S.gargoyleFor > 0) { S.gargoyleFor -= dt; if (S.gargoyleFor <= 0) S.gargoyleIn = 45 + rand() * 35; }
+    else { S.gargoyleIn -= dt; if (S.gargoyleIn <= 0) { S.gargoyleFor = 12; placeGargoyle(); } }
+    checkStage();
+    if (!S.endless && S.built >= GOAL) return finish(true);
+    var limit = MODES[S.mode].years;
+    if (!S.endless && limit !== Infinity && S.years >= limit) return finish(false);
+  }
+  function checkStage() {
+    var idx = stageIndex();
+    if (idx > S.stage) {
+      for (var i = S.stage + 1; i <= idx; i++) {
+        if (STAGES[i].reward) addGold(STAGES[i].reward);
       }
-    } else if (v.unlockPhase === 5) {
-      if (now - v.unlockTime > 5e3) v.unlockPhase = 5.1;
-    } else if (v.unlockPhase === 5.1) {
-      if (v.stoneBuilt >= 100) v.unlockPhase = 6;
-    } else if (v.unlockPhase === 6) {
-      if (v.stoneBuilt >= 300) v.unlockPhase = 7;
-    } else if (v.unlockPhase === 7) {
-      if (v.stoneBuilt >= 500) v.unlockPhase = 8;
-    }
-  }
-  function autoClickActive(id, now) {
-    if (id === "rock") return now < v.rockAutoClickUntil;
-    if (id === "stone") return now < v.stoneAutoClickUntil;
-    if (id === "gold") return now < v.goldAutoClickUntil;
-    return false;
-  }
-  function updateWorker(w, now) {
-    if (v.unlockPhase < w.phase) return;
-    const clicked = engine.clicked("panel", w.x, w.y, w.w, w.h);
-    const auto = autoClickActive(w.id, now);
-    if (!w.started) {
-      w.progress = 0;
-      if (clicked || auto) {
-        if (w.id === "stone") {
-          if (v.rockStock >= 1) {
-            v.rockStock -= 1;
-            w.started = true;
-            w.startTime = now;
-          }
-        } else {
-          w.started = true;
-          w.startTime = now;
-        }
+      S.stage = idx;
+      if (idx < STAGES.length - 1) {
+        var msg = '🏰 ' + STAGES[idx].name + ' begun! +' + fmt(STAGES[idx].reward) + ' gold from patrons.';
+        toast(msg); announce(msg); sfx.stage();
       }
     }
-    const speed = v[w.id + "Speed"];
-    if (w.started) w.progress = Math.min(1, (now - w.startTime) / speed);
-    if (w.progress >= 1) {
-      w.progress = 0;
-      w.started = false;
-      v[w.id + "Stock"] += v[w.id + "Production"];
-    }
   }
-  function updateBooster(b, now) {
-    if (v.unlockPhase < b.phase) return;
-    if (b.goldNeeded > v.goldStock) b.disabled = true;
-    else if (b.id === "boosterRock") b.disabled = now < v.rockAutoClickUntil;
-    else if (b.id === "boosterStone") b.disabled = now < v.stoneAutoClickUntil;
-    else if (b.id === "boosterGold") b.disabled = now < v.goldAutoClickUntil;
-    else if (b.id === "boosterBuild") b.disabled = now < v.buildAutoClickUntil;
-    else b.disabled = false;
-    if (b.disabled || !engine.clicked("panel", b.x, b.y, b.w, b.h)) return;
-    if (b.id === "upgradeRock") {
-      v.rockSpeed *= 0.9;
-      v.rockProduction = Math.ceil(v.rockProduction * 1.05);
-    } else if (b.id === "upgradeStone") {
-      v.stoneSpeed *= 0.9;
-      v.stoneProduction = Math.ceil(v.stoneProduction * 1.25);
-    } else if (b.id === "upgradeGold") {
-      v.goldSpeed *= 0.9;
-      v.goldProduction = Math.ceil(v.goldProduction * 1.05);
-    } else if (b.id === "boosterRock") v.rockAutoClickUntil = now + 1e4;
-    else if (b.id === "boosterStone") v.stoneAutoClickUntil = now + 1e4;
-    else if (b.id === "boosterGold") v.goldAutoClickUntil = now + 1e4;
-    else if (b.id === "boosterBuild") v.buildAutoClickUntil = now + 1e4;
-    v.goldStock -= b.goldNeeded;
-    if (b.id.startsWith("booster")) b.goldNeeded = Math.ceil(b.goldNeeded * 1.4);
-    else b.goldNeeded *= 2;
-  }
-  function updateBuild(now) {
-    if (v.unlockPhase < buildButton.phase) return;
-    if (engine.clicked("panel", buildButton.x, buildButton.y, buildButton.w, buildButton.h)) {
-      v.buildAutoClickUntil = Math.max(v.buildAutoClickUntil, now + 1e3);
-    }
-    const speed = v.buildSpeed;
-    if (v.stoneStock >= speed && now < v.buildAutoClickUntil && now > lastBuild + 50) {
-      const laid = cathedral.build(speed);
-      v.stoneStock -= laid;
-      v.stoneBuilt += laid;
-      lastBuild = now;
-      spawnParticles("panel", 285, 70, 1, 8, 12);
-    }
-  }
-  function updateDate(now) {
-    if (now - lastMonthChange > MONTH_MS) {
-      lastMonthChange = now;
-      if (v.month === 12) {
-        v.month = 1;
-        v.year += 1;
-      } else v.month += 1;
-    }
-  }
-  function updateLevel() {
-    if (v.stoneBuilt < v.levelGoal || v.level >= 15) return;
-    v.goldStock += v.levelGoldReward;
-    if (v.level === 1) createBonus("stone", 50);
-    else if (v.level === 3) createBonus("gold", 10);
-    else if (v.level >= 5) {
-      const type = pick(["rock", "stone", "gold", "autoclick"]);
-      if (type === "autoclick") createBonus("autoclick", 1e4);
-      else createBonus(type, v[type + "Production"] * 5);
-    }
-    v.buildSpeed = Math.ceil(v.buildSpeed * 1.05);
-    v.level += 1;
-    if (v.level === 15) v.levelGoal = cathedral.total;
-    else {
-      v.levelGoal = Math.ceil(v.levelGoal * 1.5 / 100) * 100;
-      v.levelGoldReward = Math.ceil(v.levelGoldReward * 1.1);
-    }
-    spawnParticles("cathedral", 455, 20, 50, -3, 3);
-  }
-  function updateBonuses(now) {
-    const bs = bonusScale();
-    const hw = 50 * bs, hh = 25 * bs;
-    for (const b of bonuses) {
-      b.x += b.vx;
-      b.y += b.vy;
-      if (b.x > CATHEDRAL_WIDTH - hw || b.x < hw) b.vx = -b.vx;
-      if (b.y > CATHEDRAL_HEIGHT - hh || b.y < hh) b.vy = -b.vy;
-      b.x = Math.max(hw, Math.min(CATHEDRAL_WIDTH - hw, b.x));
-      b.y = Math.max(hh, Math.min(CATHEDRAL_HEIGHT - hh, b.y));
-      if (engine.clicked("cathedral", b.x, b.y, b.w * bs, b.h * bs, 10)) {
-        b.dead = true;
-        if (b.type === "rock") v.rockStock += b.nb;
-        if (b.type === "stone") v.stoneStock += b.nb;
-        if (b.type === "gold") v.goldStock += b.nb;
-        if (b.type === "autoclick") {
-          const until = now + b.nb;
-          v.rockAutoClickUntil = v.stoneAutoClickUntil = v.goldAutoClickUntil = v.buildAutoClickUntil = until;
-        }
-      }
-    }
-    bonuses = bonuses.filter((b) => !b.dead);
-  }
-  function updateParticles() {
-    for (const p of particles) {
-      p.vy += 0.5;
-      p.x += p.vx;
-      p.y += p.vy;
-      p.a -= 0.02;
-    }
-    particles = particles.filter((p) => p.a > 0);
-  }
-  function restart() {
-    resetVariables();
-    cathedral.clear();
-    boosters.forEach((b) => {
-      b.goldNeeded = 1;
-    });
-    workers.forEach((w) => {
-      w.started = false;
-      w.progress = 0;
-    });
-    bonuses = [];
-    finishedYear = 0;
-    lastMonthChange = engine.now();
-  }
-  var mainScene = {
-    start() {
-      lastMonthChange = engine.now();
-    },
-    update() {
-      const now = engine.now();
-      if (isOver()) {
-        if (!finishedYear) finishedYear = v.year;
-        const g = gameOverBox;
-        if (engine.clicked("panel", g.x, g.y, g.w, g.h)) restart();
-      } else {
-        updateUnlockPhase(now);
-        workers.forEach((w) => updateWorker(w, now));
-        boosters.forEach((b) => updateBooster(b, now));
-        updateBonuses(now);
-        updateBuild(now);
-        updateDate(now);
-        updateLevel();
-      }
-      updateParticles();
-    },
-    draw(ctx) {
-      clearScreen(ctx);
-      const over = isOver();
-      if (v.unlockPhase >= 3) drawCathedral();
-      drawParticles();
-      if (!over) drawPanel();
-      drawBonuses();
-      if (v.unlockPhase >= 5) drawHud();
-      drawTutorial();
-      if (over) drawGameOver();
-      music.update();
-    }
-  };
-  function drawCathedral() {
-    const ctx = engine.use("cathedral");
-    cathedral.draw(ctx, 0, 0, cathedral.layerFor(v.stoneBuilt));
-  }
-  function drawPanel() {
-    const ctx = engine.use("panel");
-    const now = engine.now();
-    ctx.lineJoin = "miter";
-    for (const s of stocks) {
-      if (v.unlockPhase < s.phase) continue;
-      ctx.fillStyle = DARK;
-      ctx.fillRect(s.x - s.w / 2, s.y - s.h / 2, s.w, s.h);
-      box(ctx, s);
-      text(ctx, s.label, s.x, s.y - 5, 25, "center", LIGHT, s.w - 8);
-      text(ctx, fmt(v[s.id + "Stock"]), s.x, s.y + 27, 22, "center", LIGHT, s.w - 8);
-    }
-    for (const w of workers) {
-      if (v.unlockPhase < w.phase) continue;
-      text(ctx, w.label, w.x, w.y + 3, 32);
-      const auto = autoClickActive(w.id, now);
-      if (auto) text(ctx, "auto", w.x + w.w / 2 - 8, w.y - w.h / 2 + 22, 16, "right");
-      box(ctx, w);
-      if (w.started) {
-        ctx.fillStyle = DARK;
-        ctx.fillRect(w.x - w.w / 2, w.y + w.h / 4, w.w * w.progress, w.h / 4);
-      }
-      if (w.id === "stone" && v.rockStock < 1 && !w.started) veil(ctx, w);
-      else engine.hover("panel", w.x, w.y, w.w, w.h);
-    }
-    if (v.unlockPhase >= buildButton.phase) {
-      const b = buildButton;
-      box(ctx, b);
-      if (v.stoneStock >= 1) {
-        text(ctx, "BUILD", b.x, b.y - 7, 30);
-        text(ctx, "CATHEDRAL", b.x, b.y + 27, 30);
-        if (now < v.buildAutoClickUntil) veil(ctx, b);
-        engine.hover("panel", b.x, b.y, b.w, b.h);
-      } else {
-        text(ctx, "Cut more stones", b.x, b.y - 8, 26, "center", DARK, b.w - 16);
-        text(ctx, "to keep building", b.x, b.y + 24, 26, "center", DARK, b.w - 16);
-        veil(ctx, b);
-      }
-    }
-    for (const b of boosters) {
-      if (v.unlockPhase < b.phase) continue;
-      box(ctx, b, 3);
-      text(ctx, b.label, b.x, b.y - 4, 22, "center", DARK, b.w - 10);
-      text(ctx, `${fmt(b.goldNeeded)} gold`, b.x, b.y + 24, 18, "center", DARK, b.w - 10);
-      if (b.disabled) veil(ctx, b);
-      else engine.hover("panel", b.x, b.y, b.w, b.h);
-    }
-  }
-  function drawBonuses() {
-    if (!bonuses.length) return;
-    const ctx = engine.use("cathedral");
-    const bs = bonusScale();
-    for (const b of bonuses) {
-      ctx.save();
-      ctx.translate(b.x, b.y);
-      ctx.scale(bs, bs);
-      ctx.translate(-50, -25);
-      ctx.fillStyle = "#B0A29B";
-      ctx.fill(plate.upLeft);
-      ctx.fillStyle = "#9D8B82";
-      ctx.fill(plate.center);
-      ctx.fillStyle = "#856F63";
-      ctx.fill(plate.left);
-      ctx.fill(plate.down);
-      ctx.fill(plate.up);
-      ctx.fillStyle = "#674B3C";
-      ctx.fill(plate.downLeft);
-      ctx.fill(plate.upRight);
-      ctx.fill(plate.downRight);
-      ctx.fillStyle = DARK;
-      ctx.fill(plate.right);
-      ctx.font = `bold 13px ${FONT}`;
-      text(ctx, b.text, 50, 30, 13, "center", DARK, 76);
-      ctx.restore();
-      engine.hover("cathedral", b.x, b.y, b.w * bs, b.h * bs, 10);
-    }
-  }
-  var plate = {};
-  for (const [k, d] of Object.entries({
-    up: "M10 0 L90 0 L85 10 L15 10 L10 0",
-    upRight: "M85 10 L90 0 L100 10 L90 15 L85 10",
-    right: "M100 10 L100 40 L90 35 L90 15 L100 10",
-    downRight: "M85 40 L90 35 L100 40 L90 50 L85 40",
-    down: "M90 50 L10 50 L15 40 L85 40 L90 50",
-    downLeft: "M0 40 L10 35 L15 40 L10 50 L0 40",
-    left: "M0 10 L10 15 L10 35 L0 40 L0 10",
-    upLeft: "M0 10 L10 0 L15 10 L10 15 L0 10",
-    center: "M15 10 L85 10 L90 15 L90 35 L85 40 L15 40 L10 35 L10 15 L15 10"
-  })) plate[k] = new Path2D(d);
-  function drawParticles() {
-    for (const p of particles) {
-      const ctx = engine.use(p.group);
-      ctx.fillStyle = `rgba(${p.r},${p.g},${p.b},${Math.max(0, p.a)})`;
-      ctx.fillRect(p.x, p.y, p.size, p.size);
-    }
-  }
-  function drawHud() {
-    const ctx = engine.use("hud");
-    const date = `Year ${v.year} \xB7 Month ${v.month}`;
-    const progress = Math.min(1, v.stoneBuilt / v.levelGoal);
-    const drawLevel = (x, baseline) => {
-      text(ctx, `Level ${v.level}`, x, baseline, 30, "left");
-      const barX = x + 125, barW = 300;
-      ctx.strokeStyle = DARK;
-      ctx.lineWidth = 2;
-      ctx.strokeRect(barX, baseline - 20, barW, 16);
-      ctx.fillStyle = DARK;
-      ctx.fillRect(barX, baseline - 20, barW * progress, 16);
-      text(ctx, fmt(v.levelGoal), barX + barW + 10, baseline - 5, 20, "left");
-      text(ctx, `${fmt(v.stoneBuilt)} stones`, barX, baseline + 20, 18, "left");
-    };
-    if (!layout.portrait) {
-      text(ctx, date, 0, 34, 30, "left");
-      drawLevel(350, 34);
-    } else {
-      text(ctx, date, 0, 32, 30, "left");
-      drawLevel(0, 80);
-    }
-  }
-  function drawHint(ctx, y, line1, line2) {
-    const pulse = 0.65 + 0.35 * Math.sin(engine.now() / 250);
-    ctx.globalAlpha = pulse;
-    ctx.fillStyle = DARK;
-    ctx.beginPath();
-    ctx.moveTo(300, y);
-    ctx.lineTo(322, y - 14);
-    ctx.lineTo(322, y + 14);
-    ctx.closePath();
-    ctx.fill();
-    text(ctx, line1, 332, y - 6, 25, "left", DARK, 226);
-    text(ctx, line2, 332, y + 24, 25, "left", DARK, 226);
-    ctx.globalAlpha = 1;
-  }
-  function drawTutorial() {
-    const p = v.unlockPhase;
-    if (p === 0 || p === 0.1) {
-      const ctx = engine.use("overlay");
-      const lines = p === 0 ? ["13TH CENTURY", "THE GOLDEN AGE OF CATHEDRALS"] : ["CAN YOU BUILD A CATHEDRAL", "IN LESS THAN 100 YEARS?"];
-      text(ctx, lines[0], 320, 175, 34, "center", DARK, 620);
-      text(ctx, lines[1], 320, 225, 34, "center", DARK, 620);
-      const pulse = 0.55 + 0.45 * Math.sin(engine.now() / 300);
-      ctx.globalAlpha = pulse;
-      text(ctx, "Tap or click to continue", 320, 290, 22, "center", DARK, 620);
-      ctx.globalAlpha = 1;
-      engine.hoverable = true;
-    } else if (p === 1 || p === 2 || p === 3) {
-      const ctx = engine.use("panel");
-      if (p === 1) drawHint(ctx, ROW_Y.rock, "FIRST, DIG", "UP SOME ROCK");
-      if (p === 2) drawHint(ctx, ROW_Y.stone, "THEN CUT IT", "INTO STONES");
-      if (p === 3) drawHint(ctx, ROW_Y.build, "GREAT! NOW", "START BUILDING");
-    } else if (p === 5) {
-      const ctx = engine.use("card");
-      ctx.fillStyle = "rgba(255, 221, 202, 0.92)";
-      ctx.fillRect(10, 10, 620, 200);
-      ctx.strokeStyle = DARK;
-      ctx.lineWidth = 3;
-      ctx.strokeRect(10, 10, 620, 200);
-      text(ctx, "PERFECT! NOW THE REAL GAME BEGINS.", 320, 72, 28, "center", DARK, 590);
-      text(ctx, "REMEMBER: YOU HAVE 100 YEARS", 320, 122, 28, "center", DARK, 590);
-      text(ctx, "TO BUILD YOUR CATHEDRAL", 320, 166, 28, "center", DARK, 590);
-    }
-  }
-  function drawGameOver() {
-    const ctx = engine.use("panel");
-    const g = gameOverBox;
-    const x0 = g.x - g.w / 2, y0 = g.y - g.h / 2;
-    ctx.fillStyle = DARK;
-    ctx.fillRect(x0, y0, g.w, g.h);
-    const won = v.stoneBuilt >= cathedral.total;
+  function finish(won) {
+    over = true; S.finished = true;
+    var yearsUsed = Math.floor(S.years);
     if (won) {
-      text(ctx, "CONGRATULATIONS!", g.x, y0 + 80, 44, "center", LIGHT, g.w - 30);
-      text(ctx, "You built the cathedral", g.x, y0 + 145, 28, "center", LIGHT, g.w - 30);
-      text(ctx, `in ${finishedYear - START_YEAR} years (year ${finishedYear})!`, g.x, y0 + 183, 28, "center", LIGHT, g.w - 30);
+      sfx.win();
+      var doneCount = (parseInt(store('completed') || '0', 10) || 0) + 1;
+      store('completed', String(doneCount)); legacy = Math.min(5, doneCount);
+      if (S.mode !== 'pilgrim') {
+        var best = parseInt(store('best-' + S.mode) || '0', 10) || 0;
+        if (!best || yearsUsed < best) store('best-' + S.mode, String(yearsUsed));
+      }
+      showOverlay('Consecrated!', 'The bells ring over a finished cathedral',
+        'All ' + fmt(GOAL) + ' stones laid in ' + yearsUsed + ' years (' + MODES[S.mode].label + '), with ' +
+        fmt(S.clicks) + ' jobs done by your own hands and ' + fmt(S.goldEarned) + ' gold raised.\n' +
+        'Legacy: every finished cathedral makes the next one ×1.1 faster (now +' + (legacy * 10) + '%).',
+        'Keep building (endless)', 'New cathedral', 'Main menu');
     } else {
-      text(ctx, "GAME OVER", g.x, y0 + 80, 44, "center", LIGHT, g.w - 30);
-      text(ctx, "You could not build the cathedral", g.x, y0 + 145, 28, "center", LIGHT, g.w - 30);
-      text(ctx, "in less than 100 years.", g.x, y0 + 183, 28, "center", LIGHT, g.w - 30);
+      sfx.lose();
+      showOverlay('The century ends', 'Unfinished, but magnificent',
+        'You laid ' + fmt(Math.floor(S.built)) + ' of ' + fmt(GOAL) + ' stones (' + Math.floor(S.built / GOAL * 100) +
+        '%) and reached ' + STAGES[S.stage].name + '.\nThe scaffolding stays up — keep building without a deadline, or start a fresh century.',
+        'Keep building (no deadline)', 'New cathedral', 'Main menu');
     }
-    text(ctx, `Stones laid: ${fmt(v.stoneBuilt)} / ${fmt(cathedral.total)}`, g.x, y0 + 235, 22, "center", LIGHT, g.w - 30);
-    text(ctx, `Level reached: ${v.level}`, g.x, y0 + 266, 22, "center", LIGHT, g.w - 30);
-    ctx.strokeStyle = LIGHT;
-    ctx.lineWidth = 3;
-    ctx.strokeRect(g.x - 120, y0 + 300, 240, 64);
-    text(ctx, "TRY AGAIN", g.x, y0 + 342, 30, "center", LIGHT);
-    engine.hover("panel", g.x, g.y, g.w, g.h);
+    unstore('save');
+    refresh();
   }
-  var debug = { v, cathedral, bonuses: () => bonuses, createBonus, startGame, groups: () => engine.groups };
+  function afterChange() { checkStage(); if (!S.endless && S.built >= GOAL && !over) finish(true); refresh(); }
 
-  // cathedral-builder/js/main.js
-  var canvas = document.getElementById("game");
-  var muteButton = document.getElementById("mute");
-  music.init();
-  cathedral.init();
-  engine.onResize = (w, h) => computeLayout(w, h);
-  engine.onPointerDown = () => music.unlock();
-  engine.init(canvas);
-  function refreshMute() {
-    muteButton.classList.toggle("muted", music.muted);
-    muteButton.setAttribute("aria-label", music.muted ? "Unmute music" : "Mute music");
-    muteButton.title = music.muted ? "Unmute music" : "Mute music";
+  /* ---------- salvataggio ---------- */
+  function save() {
+    if (!S || over || !running) return;
+    try { store('save', JSON.stringify(S)); } catch (e) {}
   }
-  muteButton.addEventListener("pointerdown", (e) => e.stopPropagation());
-  muteButton.addEventListener("click", () => {
-    music.unlock();
-    music.setMuted(!music.muted);
-    refreshMute();
+  function loadSave() {
+    try { var raw = store('save'); if (!raw) return null; var s = JSON.parse(raw); return (s && s.mode && MODES[s.mode]) ? s : null; }
+    catch (e) { return null; }
+  }
+
+  /* ---------- UI ---------- */
+  function toast(msg) {
+    var t = $('toast'); t.textContent = msg; t.classList.add('show');
+    clearTimeout(toastTimer); toastTimer = setTimeout(function () { t.classList.remove('show'); }, 3400);
+  }
+  function announce(msg) { $('live').textContent = msg; }
+  function placeGargoyle() {
+    var w = $('scene-wrap'), g = $('gargoyle');
+    var x = 6 + rand() * 78, y = 8 + rand() * 55;
+    g.style.left = x + '%'; g.style.top = y + '%';
+    g.classList.remove('hidden');
+    announce('A golden gargoyle appeared! Catch it for a bonus (key G).');
+  }
+  function refresh() {
+    if (!S) return;
+    var limit = MODES[S.mode].years;
+    var year = 1200 + Math.floor(S.years);
+    $('stat-year').textContent = year + ' · ' + season().name + (limit === Infinity || S.endless ? '' : ' · ' + Math.max(0, Math.ceil(limit - S.years)) + 'y left');
+    $('stage-label').textContent = STAGES[S.stage].name + (S.endless ? ' · Endless' : '');
+    var pct = Math.min(100, S.built / GOAL * 100);
+    $('progress-fill').style.width = pct + '%';
+    $('progress').setAttribute('aria-valuenow', String(Math.floor(pct)));
+    $('stat-built').textContent = fmt(Math.floor(S.built)) + ' / ' + fmt(GOAL) + ' stones (' + Math.floor(pct) + '%)';
+    $('res-rough').querySelector('b').textContent = fmt(Math.floor(S.rough));
+    $('res-blocks').querySelector('b').textContent = fmt(Math.floor(S.blocks));
+    $('res-gold').querySelector('b').textContent = fmt(Math.floor(S.gold));
+    var buildRate = Math.min(S.blocks > 1 ? Infinity : 0, S.crews.masons * rate('build'));
+    $('res-rate').querySelector('b').textContent = fmt(S.crews.masons * rate('build'));
+    var fr = $('res-frenzy');
+    if (S.frenzy > 0) { fr.classList.remove('hidden'); fr.querySelector('b').textContent = Math.ceil(S.frenzy); }
+    else fr.classList.add('hidden');
+    $('season-note').textContent = season().note + (legacy ? ' Legacy +' + (legacy * 10) + '%.' : '');
+    // pulsanti azione
+    setAct('act-quarry', '⛏ Quarry', '+' + fmt(clickYield('quarry')) + ' rough stone', true);
+    setAct('act-dress', '🔨 Dress stone', fmt(Math.min(S.rough, clickYield('dress'))) + ' rough → ' + fmt(Math.min(S.rough, clickYield('dress')) * 2) + ' blocks', S.rough >= 0.5);
+    setAct('act-build', '🏗 Raise walls', 'lay up to ' + fmt(Math.min(S.blocks, clickYield('build'))) + ' blocks', S.blocks >= 0.5);
+    setAct('act-alms', '🔔 Ring for alms', S.almsCd > 0 ? 'bells resting… ' + Math.ceil(S.almsCd) + 's' : '+' + fmt(clickYield('alms')) + ' gold', S.almsCd <= 0);
+    if (S.gargoyleFor <= 0) $('gargoyle').classList.add('hidden');
+    renderShop();
+    drawScene();
+  }
+  function setAct(id, name, sub, enabled) {
+    var b = $(id);
+    b.querySelector('.act-name').textContent = name;
+    b.querySelector('.act-sub').textContent = sub;
+    b.disabled = !enabled || paused || over;
+    b.setAttribute('aria-label', name.replace(/^\S+\s/, '') + ': ' + sub);
+  }
+  function renderShop() {
+    var shop = $('shop'); shop.innerHTML = '';
+    if (shopTab === 'crews') {
+      CREWS.forEach(function (c) {
+        var cost = crewCost(c);
+        shop.appendChild(shopItem(c.icon, c.name, c.desc(), '×' + S.crews[c.id], cost, S.gold >= cost, function () { buyCrew(c.id); }));
+      });
+    } else {
+      var any = false;
+      UPGRADES.forEach(function (u) {
+        if (S.upgrades[u.id]) {
+          shop.appendChild(shopItem(u.icon, u.name, u.desc, '✓ owned', null, false, null, true)); any = true;
+        } else if (!u.needs || S.upgrades[u.needs]) {
+          shop.appendChild(shopItem(u.icon, u.name, u.desc, '', u.cost, S.gold >= u.cost, function () { buyUpgrade(u.id); })); any = true;
+        }
+      });
+      if (!any) { var p = document.createElement('p'); p.className = 'shop-empty'; p.textContent = 'No upgrades available yet.'; shop.appendChild(p); }
+    }
+  }
+  function shopItem(icon, name, desc, own, cost, affordable, onClick, owned) {
+    var b = document.createElement('button');
+    b.type = 'button'; b.className = 'shop-item' + (owned ? ' owned' : '');
+    b.disabled = !affordable;
+    b.innerHTML = '<span class="icon" aria-hidden="true"></span><span class="info"><span class="name"></span><span class="desc"></span></span><span class="own"></span><span class="cost"></span>';
+    b.querySelector('.icon').textContent = icon;
+    b.querySelector('.name').textContent = name;
+    b.querySelector('.desc').textContent = desc;
+    b.querySelector('.own').textContent = own;
+    b.querySelector('.cost').textContent = cost === null ? '' : '🪙 ' + fmt(cost);
+    b.setAttribute('aria-label', name + '. ' + desc + (cost === null ? ' Owned.' : ' Costs ' + cost + ' gold.'));
+    if (onClick) b.addEventListener('click', onClick);
+    return b;
+  }
+
+  /* ---------- disegno cattedrale ---------- */
+  var canvas = $('scene'), ctx = canvas.getContext('2d');
+  function resize() {
+    var r = canvas.parentElement.getBoundingClientRect(), dpr = Math.min(2, window.devicePixelRatio || 1);
+    canvas.width = Math.max(50, Math.round(r.width * dpr));
+    canvas.height = Math.max(50, Math.round(r.height * dpr));
+    drawScene();
+  }
+  function drawScene() {
+    if (!S) return;
+    var W = canvas.width, H = canvas.height;
+    if (W < 60) return;
+    var dark = document.documentElement.getAttribute('data-theme') === 'dark' ||
+      (!document.documentElement.getAttribute('data-theme') && window.matchMedia('(prefers-color-scheme: dark)').matches);
+    var si = Math.floor(S.years * 4) % 4;
+    var skies = dark
+      ? [['#1b1440', '#3a2a72'], ['#141b45', '#2e3a7d'], ['#241238', '#5e2a4d'], ['#10142e', '#2a3358']]
+      : [['#bfe3ff', '#eaf7ff'], ['#8fd0ff', '#e8fbff'], ['#ffd9a8', '#fff1dd'], ['#c9d6e8', '#f2f6fb']];
+    var g = ctx.createLinearGradient(0, 0, 0, H);
+    g.addColorStop(0, skies[si][0]); g.addColorStop(1, skies[si][1]);
+    ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+    // sole / luna
+    ctx.fillStyle = dark ? '#f2efff' : '#ffd166';
+    ctx.beginPath(); ctx.arc(W * 0.86, H * 0.16, Math.min(W, H) * 0.045, 0, 7); ctx.fill();
+    if (dark) { ctx.fillStyle = skies[si][0]; ctx.beginPath(); ctx.arc(W * 0.875, H * 0.145, Math.min(W, H) * 0.04, 0, 7); ctx.fill(); }
+    // colline e suolo
+    var ground = H * 0.88;
+    ctx.fillStyle = dark ? '#241a4d' : '#a8c69a';
+    ctx.beginPath(); ctx.moveTo(0, ground);
+    ctx.quadraticCurveTo(W * 0.25, ground - H * 0.10, W * 0.5, ground - H * 0.02);
+    ctx.quadraticCurveTo(W * 0.78, ground - H * 0.12, W, ground - H * 0.03);
+    ctx.lineTo(W, H); ctx.lineTo(0, H); ctx.fill();
+    ctx.fillStyle = si === 3 ? (dark ? '#3a4470' : '#eef3fa') : (dark ? '#2e2158' : '#8fb87e');
+    ctx.fillRect(0, ground, W, H - ground);
+
+    var p = Math.min(1, S.built / GOAL);
+    var stone = dark ? '#cfc3ab' : '#e8ddc8', stoneD = dark ? '#a89a7e' : '#cbbd9d';
+    var roof = '#6a4af0', roofD = '#4c32b8';
+    var cx = W * 0.5, u = Math.min(W, H * 1.5); // unità
+    function seg(a, b) { return Math.max(0, Math.min(1, (p - a) / (b - a))); }
+    function box(x, yTop, w, h, fill) { ctx.fillStyle = fill; ctx.fillRect(cx + x * u, ground - yTop * u, w * u, h * u); }
+    function courses(x, yTop, w, h) {
+      ctx.strokeStyle = 'rgba(90,75,50,.25)'; ctx.lineWidth = Math.max(1, u * 0.003);
+      for (var yy = 0.05; yy < h; yy += 0.05) { ctx.beginPath(); ctx.moveTo(cx + x * u, ground - (yTop - yy) * u); ctx.lineTo(cx + (x + w) * u, ground - (yTop - yy) * u); ctx.stroke(); }
+    }
+    function win(x, y, w, h, color) {
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.moveTo(cx + x * u, ground - y * u);
+      ctx.lineTo(cx + x * u, ground - (y + h * 0.7) * u);
+      ctx.quadraticCurveTo(cx + (x + w / 2) * u, ground - (y + h) * u, cx + (x + w) * u, ground - (y + h * 0.7) * u);
+      ctx.lineTo(cx + (x + w) * u, ground - y * u);
+      ctx.closePath(); ctx.fill();
+    }
+    var glass = ['#ffb35c', '#7fd4ff', '#ff8fa3', '#9dffb0'];
+
+    // sagoma fantasma della cattedrale completa (progetto dell'architetto)
+    ctx.save();
+    ctx.strokeStyle = dark ? 'rgba(200,190,255,.28)' : 'rgba(80,60,140,.30)';
+    ctx.lineWidth = Math.max(1.2, u * 0.004);
+    ctx.setLineDash([u * 0.02, u * 0.014]);
+    function ghostBox(x, yTop, w, h) { ctx.strokeRect(cx + x * u, ground - yTop * u, w * u, h * u); }
+    ghostBox(0.16, 0.30, 0.17, 0.30); ghostBox(-0.06, 0.36, 0.23, 0.36);
+    ghostBox(-0.16, 0.42, 0.11, 0.42); ghostBox(-0.345, 0.52, 0.075, 0.52); ghostBox(-0.185, 0.52, 0.075, 0.52);
+    ctx.beginPath();
+    ctx.moveTo(cx - 0.357 * u, ground - 0.52 * u); ctx.lineTo(cx - 0.3075 * u, ground - 0.69 * u); ctx.lineTo(cx - 0.258 * u, ground - 0.52 * u);
+    ctx.moveTo(cx - 0.197 * u, ground - 0.52 * u); ctx.lineTo(cx - 0.1475 * u, ground - 0.69 * u); ctx.lineTo(cx - 0.098 * u, ground - 0.52 * u);
+    ctx.stroke();
+    ctx.restore();
+
+    // fondamenta
+    var f = seg(0, 0.06);
+    if (f > 0) { box(-0.34 * f, 0.035, 0.68 * f, 0.035, stoneD); }
+    // coro (destra, abside)
+    var choir = seg(0.06, 0.22), ch = 0.30 * choir;
+    if (choir > 0) {
+      box(0.16, ch, 0.17, ch, stone); courses(0.16, ch, 0.17, ch);
+      if (choir > 0.75) { ctx.fillStyle = roof; ctx.beginPath(); ctx.moveTo(cx + 0.145 * u, ground - ch * u); ctx.lineTo(cx + 0.245 * u, ground - (ch + 0.11) * u); ctx.lineTo(cx + 0.345 * u, ground - ch * u); ctx.fill(); }
+      if (choir > 0.45) { win(0.195, 0.07, 0.035, 0.13, glass[0]); win(0.265, 0.07, 0.035, 0.13, glass[1]); }
+    }
+    // navata (centro-destra)
+    var nave = seg(0.22, 0.48), nh = 0.36 * nave;
+    if (nave > 0) {
+      box(-0.06, nh, 0.23, nh, stone); courses(-0.06, nh, 0.23, nh);
+      if (nave > 0.8) { ctx.fillStyle = roofD; ctx.beginPath(); ctx.moveTo(cx - 0.075 * u, ground - nh * u); ctx.lineTo(cx + 0.055 * u, ground - (nh + 0.13) * u); ctx.lineTo(cx + 0.185 * u, ground - nh * u); ctx.fill(); }
+      if (nave > 0.4) for (var i = 0; i < 3; i++) win(-0.03 + i * 0.07, 0.09, 0.032, 0.15, glass[i % 4]);
+    }
+    // transetto + guglia centrale
+    var tr = seg(0.48, 0.62), th = 0.42 * tr;
+    if (tr > 0) {
+      box(-0.16, th, 0.11, th, stone); courses(-0.16, th, 0.11, th);
+      if (tr > 0.55) win(-0.135, 0.10, 0.06, 0.20, glass[2]);
+      if (tr > 0.8) { ctx.fillStyle = roof; ctx.beginPath(); ctx.moveTo(cx - 0.175 * u, ground - th * u); ctx.lineTo(cx - 0.105 * u, ground - (th + 0.10) * u); ctx.lineTo(cx - 0.035 * u, ground - th * u); ctx.fill(); }
+    }
+    // facciata e torri gemelle (sinistra)
+    var tw = seg(0.62, 0.88), twh = 0.52 * tw;
+    if (tw > 0) {
+      box(-0.345, twh, 0.075, twh, stone); box(-0.185, twh, 0.075, twh, stone);
+      courses(-0.345, twh, 0.075, twh); courses(-0.185, twh, 0.075, twh);
+      var fh = Math.min(0.34, twh);
+      box(-0.27, fh, 0.085, fh, stoneD);
+      if (tw > 0.35) { win(-0.325, 0.16, 0.035, 0.14, glass[1]); win(-0.165, 0.16, 0.035, 0.14, glass[3]); }
+      if (tw > 0.6) { // portale
+        ctx.fillStyle = dark ? '#1d1740' : '#4a3b63';
+        ctx.beginPath(); ctx.moveTo(cx - 0.252 * u, ground); ctx.lineTo(cx - 0.252 * u, ground - 0.10 * u);
+        ctx.quadraticCurveTo(cx - 0.2275 * u, ground - 0.16 * u, cx - 0.203 * u, ground - 0.10 * u);
+        ctx.lineTo(cx - 0.203 * u, ground); ctx.fill();
+      }
+      if (tw >= 1) {
+        ctx.fillStyle = roof;
+        [-0.345, -0.185].forEach(function (x) {
+          ctx.beginPath(); ctx.moveTo(cx + (x - 0.012) * u, ground - twh * u);
+          ctx.lineTo(cx + (x + 0.0375) * u, ground - (twh + 0.17) * u);
+          ctx.lineTo(cx + (x + 0.087) * u, ground - twh * u); ctx.fill();
+        });
+      }
+    }
+    // rosone + guglia
+    var sp = seg(0.88, 1);
+    if (sp > 0) {
+      var rx = cx - 0.2275 * u, ry = ground - 0.27 * u, rr = 0.045 * u * Math.min(1, sp * 2);
+      ctx.fillStyle = '#ffb35c'; ctx.beginPath(); ctx.arc(rx, ry, rr, 0, 7); ctx.fill();
+      ctx.strokeStyle = dark ? '#1d1740' : '#4a3b63'; ctx.lineWidth = Math.max(1.5, u * 0.006);
+      for (var k = 0; k < 6; k++) { ctx.beginPath(); ctx.moveTo(rx, ry); ctx.lineTo(rx + Math.cos(k * Math.PI / 3) * rr, ry + Math.sin(k * Math.PI / 3) * rr); ctx.stroke(); }
+      ctx.beginPath(); ctx.arc(rx, ry, rr, 0, 7); ctx.stroke();
+      if (sp > 0.4) { // guglia sul transetto
+        var sh = 0.20 * ((sp - 0.4) / 0.6);
+        ctx.fillStyle = roofD; ctx.beginPath();
+        ctx.moveTo(cx - 0.14 * u, ground - 0.52 * u); ctx.lineTo(cx - 0.105 * u, ground - (0.52 + sh) * u);
+        ctx.lineTo(cx - 0.07 * u, ground - 0.52 * u); ctx.fill();
+        ctx.strokeStyle = '#f4b942'; ctx.lineWidth = Math.max(1.5, u * 0.005);
+        var topY = ground - (0.52 + sh) * u;
+        ctx.beginPath(); ctx.moveTo(cx - 0.105 * u, topY); ctx.lineTo(cx - 0.105 * u, topY - 0.035 * u);
+        ctx.moveTo(cx - 0.12 * u, topY - 0.022 * u); ctx.lineTo(cx - 0.09 * u, topY - 0.022 * u); ctx.stroke();
+      }
+    }
+    // impalcatura sulla sezione in corso + gru
+    if (p < 1 && running) {
+      var activeX = p < 0.06 ? -0.1 : p < 0.22 ? 0.20 : p < 0.48 ? 0.0 : p < 0.62 ? -0.15 : p < 0.88 ? -0.30 : -0.13;
+      var activeH = 0.12 + p * 0.45;
+      ctx.strokeStyle = dark ? 'rgba(220,190,140,.75)' : 'rgba(120,90,50,.8)';
+      ctx.lineWidth = Math.max(1.2, u * 0.005);
+      var sx = cx + activeX * u;
+      ctx.beginPath();
+      ctx.moveTo(sx, ground); ctx.lineTo(sx, ground - activeH * u);
+      ctx.moveTo(sx + 0.09 * u, ground); ctx.lineTo(sx + 0.09 * u, ground - activeH * u);
+      for (var yy2 = 0.08; yy2 < activeH; yy2 += 0.08) { ctx.moveTo(sx, ground - yy2 * u); ctx.lineTo(sx + 0.09 * u, ground - yy2 * u); }
+      ctx.moveTo(sx, ground - activeH * u); ctx.lineTo(sx + 0.16 * u, ground - (activeH + 0.07) * u); // braccio gru
+      ctx.moveTo(sx + 0.15 * u, ground - (activeH + 0.065) * u); ctx.lineTo(sx + 0.15 * u, ground - (activeH - 0.05) * u);
+      ctx.stroke();
+      ctx.fillStyle = stoneD; ctx.fillRect(sx + 0.135 * u, ground - (activeH - 0.05) * u, 0.03 * u, 0.025 * u);
+    }
+    // mucchi di pietre e blocchi
+    ctx.fillStyle = '#9a8f7d';
+    var piles = Math.min(5, Math.floor(S.rough / 40));
+    for (var q = 0; q < piles; q++) { ctx.beginPath(); ctx.arc(W * (0.08 + q * 0.035), ground + H * 0.035, u * 0.022, Math.PI, 0); ctx.fill(); }
+    ctx.fillStyle = stone;
+    var stacks = Math.min(5, Math.floor(S.blocks / 40));
+    for (var b2 = 0; b2 < stacks; b2++) ctx.fillRect(W * (0.80 + b2 * 0.035), ground + H * 0.02, u * 0.028, u * 0.02);
+    // neve invernale
+    if (si === 3 && !reduced) {
+      ctx.fillStyle = 'rgba(255,255,255,.85)';
+      var t = Date.now() / 900;
+      for (var s2 = 0; s2 < 40; s2++) {
+        var fx = ((s2 * 137.5 + t * 23) % W), fy = ((s2 * 89.3 + t * 61) % (H * 0.9));
+        ctx.beginPath(); ctx.arc(fx, fy, 1.8, 0, 7); ctx.fill();
+      }
+    }
+    canvas.setAttribute('aria-label', 'Your cathedral: ' + STAGES[S.stage].name + ', ' + Math.floor(Math.min(100, p * 100)) + '% built, ' + season().name + '.');
+  }
+
+  /* ---------- flusso ---------- */
+  function showOverlay(eyebrow, title, text, primary, secondary, tertiary) {
+    $('ov-title').textContent = eyebrow;
+    $('ov-name').textContent = title;
+    $('ov-text').textContent = text;
+    $('ov-primary').textContent = primary;
+    $('ov-secondary').textContent = secondary;
+    $('ov-tertiary').textContent = tertiary;
+    $('ov-reset').classList.toggle('hidden', !(paused && !over));
+    $('overlay').classList.remove('hidden');
+    $('ov-primary').focus();
+  }
+  function hideOverlay() { $('overlay').classList.add('hidden'); }
+  function startGame(mode, resumeState) {
+    selectedMode = mode; store('mode', mode);
+    S = resumeState || freshState(mode);
+    running = true; paused = false; over = false;
+    $('start').classList.add('hidden');
+    $('play').classList.remove('hidden');
+    hideOverlay();
+    resize(); refresh();
+    announce('Building begun: ' + MODES[mode].label + '. Quarry stone to start.');
+    if (!resumeState) toast('⛏ Quarry stone, dress it, raise the walls!');
+  }
+  function toMenu() {
+    save(); running = false; paused = false; over = false;
+    $('play').classList.add('hidden');
+    $('start').classList.remove('hidden');
+    hideOverlay(); refreshStart();
+  }
+  function pauseGame() {
+    if (!running || over) return;
+    paused = true; save();
+    showOverlay('Paused', 'The works rest',
+      'Year ' + (1200 + Math.floor(S.years)) + ' · ' + STAGES[S.stage].name + ' · ' + fmt(Math.floor(S.built)) + ' / ' + fmt(GOAL) + ' stones.\nYour cathedral is saved on this device.',
+      'Resume', 'Restart this cathedral', 'Main menu');
+    refresh();
+  }
+  function resumeGame() { paused = false; hideOverlay(); refresh(); }
+  function refreshStart() {
+    document.querySelectorAll('[data-mode]').forEach(function (b) {
+      b.setAttribute('aria-pressed', String(b.getAttribute('data-mode') === selectedMode));
+    });
+    $('mode-note').textContent = MODES[selectedMode].note;
+    var sv = loadSave();
+    var cont = $('btn-continue');
+    if (sv && !sv.finished) {
+      cont.classList.remove('hidden');
+      cont.textContent = 'Continue: ' + MODES[sv.mode].label + ', year ' + (1200 + Math.floor(sv.years)) + ', ' + Math.floor(sv.built / GOAL * 100) + '% built';
+    } else cont.classList.add('hidden');
+    var bits = [];
+    var bc = parseInt(store('best-century') || '0', 10), bh = parseInt(store('best-half') || '0', 10);
+    var done = parseInt(store('completed') || '0', 10) || 0;
+    if (done) bits.push('🏰 Cathedrals consecrated: ' + done + ' (legacy +' + (legacy * 10) + '%)');
+    if (bc) bits.push('Fastest Century: ' + bc + ' years');
+    if (bh) bits.push('Fastest Half-century: ' + bh + ' years');
+    $('record').textContent = bits.join(' · ');
+  }
+  function loop(ts) {
+    requestAnimationFrame(loop);
+    if (!running || paused || over || !S) { lastTs = ts; return; }
+    var dt = Math.min(0.25, (ts - lastTs) / 1000 || 0);
+    lastTs = ts;
+    if (dt > 0) {
+      tick(dt);
+      saveTimer += dt;
+      if (saveTimer > 5) { saveTimer = 0; save(); }
+      refresh();
+    }
+  }
+
+  /* ---------- eventi ---------- */
+  $('act-quarry').addEventListener('click', function () { act('quarry'); });
+  $('act-dress').addEventListener('click', function () { act('dress'); });
+  $('act-build').addEventListener('click', function () { act('build'); });
+  $('act-alms').addEventListener('click', function () { act('alms'); });
+  $('gargoyle').addEventListener('click', catchGargoyle);
+  $('tab-crews').addEventListener('click', function () { shopTab = 'crews'; $('tab-crews').setAttribute('aria-selected', 'true'); $('tab-upgrades').setAttribute('aria-selected', 'false'); renderShop(); });
+  $('tab-upgrades').addEventListener('click', function () { shopTab = 'upgrades'; $('tab-upgrades').setAttribute('aria-selected', 'true'); $('tab-crews').setAttribute('aria-selected', 'false'); renderShop(); });
+  document.querySelectorAll('[data-mode]').forEach(function (b) {
+    b.addEventListener('click', function () { selectedMode = b.getAttribute('data-mode'); store('mode', selectedMode); refreshStart(); });
   });
-  refreshMute();
-  engine.start(titleScene);
-  window.cathedralBuilder = debug;
+  $('btn-play').addEventListener('click', function () { audio(); startGame(selectedMode); });
+  $('btn-continue').addEventListener('click', function () { var sv = loadSave(); if (sv) { audio(); startGame(sv.mode, sv); } });
+  $('btn-pause').addEventListener('click', pauseGame);
+  function setSound() {
+    $('btn-sound').setAttribute('aria-pressed', String(!muted));
+    $('btn-sound').setAttribute('aria-label', muted ? 'Sound off' : 'Sound on');
+  }
+  $('btn-sound').addEventListener('click', function () { muted = !muted; store('muted', muted ? '1' : '0'); setSound(); if (!muted) sfx.alms(); });
+  $('ov-primary').addEventListener('click', function () {
+    if (over) { // continua endless / senza scadenza
+      S.endless = true; S.finished = false; over = false; hideOverlay();
+      toast('🏰 The works go on, without end or deadline.'); refresh();
+    } else resumeGame();
+  });
+  $('ov-secondary').addEventListener('click', function () { unstore('save'); startGame(S ? S.mode : selectedMode); });
+  $('ov-tertiary').addEventListener('click', toMenu);
+  var resetArmed = false;
+  $('ov-reset').addEventListener('click', function () {
+    if (!resetArmed) { resetArmed = true; $('ov-reset').textContent = 'Tap again to erase the saved cathedral'; return; }
+    resetArmed = false; unstore('save'); $('ov-reset').textContent = 'Erase saved cathedral';
+    toast('Saved cathedral erased.'); toMenu();
+  });
+  document.addEventListener('keydown', function (e) {
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    var k = e.key.toLowerCase();
+    if (k === 'm') { $('btn-sound').click(); return; }
+    if (!running) return;
+    if (k === 'p' || k === 'escape') { if (paused) resumeGame(); else if (!over) pauseGame(); return; }
+    if (paused || over) return;
+    if (k === 'q' || k === '1') act('quarry');
+    else if (k === 'd' || k === '2') act('dress');
+    else if (k === 'b' || k === '3') act('build');
+    else if (k === 'a' || k === '4') act('alms');
+    else if (k === 'g') catchGargoyle();
+  });
+  document.addEventListener('visibilitychange', function () { if (document.hidden) save(); });
+  window.addEventListener('resize', resize);
+  if (window.matchMedia) window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', drawScene);
+
+  S = freshState(selectedMode);
+  setSound(); refreshStart(); resize();
+  requestAnimationFrame(loop);
+
+  /* API per prove e ricetta immagini */
+  window.Cathedral = {
+    start: function (mode, seed) { if (seed !== undefined) rngState = seed; startGame(mode || 'century'); return this.state(); },
+    state: function () {
+      return { mode: S.mode, rough: S.rough, blocks: S.blocks, gold: S.gold, built: S.built, years: S.years,
+        stage: STAGES[S.stage].name, crews: JSON.parse(JSON.stringify(S.crews)),
+        upgrades: Object.keys(S.upgrades), frenzy: S.frenzy, gargoyle: S.gargoyleFor > 0, over: over, goal: GOAL };
+    },
+    act: act, buyCrew: buyCrew, buyUpgrade: buyUpgrade, catchGargoyle: catchGargoyle,
+    tick: function (seconds) { var left = seconds; while (left > 0 && !over) { var d = Math.min(0.5, left); tick(d); left -= d; } refresh(); return this.state(); },
+    grant: function (o) {
+      o = o || {};
+      if (o.rough) S.rough += o.rough; if (o.blocks) S.blocks += o.blocks;
+      if (o.gold) addGold(o.gold); if (o.built) S.built += o.built;
+      if (o.years) S.years += o.years;
+      if (o.crews) for (var k in o.crews) S.crews[k] += o.crews[k];
+      if (o.upgrades) o.upgrades.forEach(function (id) { S.upgrades[id] = true; });
+      if (o.gargoyle) { S.gargoyleFor = 12; placeGargoyle(); }
+      checkStage(); refresh(); return this.state();
+    },
+    pause: pauseGame, resume: resumeGame
+  };
 })();
