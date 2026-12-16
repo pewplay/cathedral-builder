@@ -1,4 +1,7 @@
 /* Cathedral Builder — gioco originale PewPlay, scritto da zero.
+   Rifacimento: HUD zero-barre (modalità alto-sinistra, progresso grande
+   alto-centro, fullscreen rosso alto-destra anche in menu), colori propri
+   pergamena/pietra/ardesia/oro, niente pillole.
    Clicker/incrementale: cava -> sbozza -> costruisci, campane per l'oro,
    stagioni con bonus, squadre automatiche, migliorie, gargoyle dorato.
    Grafica e suoni solo da codice. Nessuna rete esterna. */
@@ -269,12 +272,17 @@
     if (!S) return;
     var limit = MODES[S.mode].years;
     var year = 1200 + Math.floor(S.years);
-    $('stat-year').textContent = year + ' · ' + season().name + (limit === Infinity || S.endless ? '' : ' · ' + Math.max(0, Math.ceil(limit - S.years)) + 'y left');
-    $('stage-label').textContent = STAGES[S.stage].name + (S.endless ? ' · Endless' : '');
+    $('hud-mode-name').textContent = MODES[S.mode].label + (S.endless ? ' · Endless' : '');
+    $('stat-year').textContent = 'Year ' + year + ' · ' + season().name;
+    $('years-left').textContent = S.endless ? 'No deadline — build on'
+      : limit === Infinity ? 'No deadline'
+      : Math.max(0, Math.ceil(limit - S.years)) + ' years left';
+    $('stage-label').textContent = STAGES[S.stage].name;
     var pct = Math.min(100, S.built / GOAL * 100);
     $('progress-fill').style.width = pct + '%';
     $('progress').setAttribute('aria-valuenow', String(Math.floor(pct)));
-    $('stat-built').textContent = fmt(Math.floor(S.built)) + ' / ' + fmt(GOAL) + ' stones (' + Math.floor(pct) + '%)';
+    $('stat-pct').textContent = Math.floor(pct) + '%';
+    $('stat-built').textContent = fmt(Math.floor(S.built)) + ' / ' + fmt(GOAL) + ' stones laid';
     $('res-rough').querySelector('b').textContent = fmt(Math.floor(S.rough));
     $('res-blocks').querySelector('b').textContent = fmt(Math.floor(S.blocks));
     $('res-gold').querySelector('b').textContent = fmt(Math.floor(S.gold));
@@ -350,7 +358,7 @@
       (!document.documentElement.getAttribute('data-theme') && window.matchMedia('(prefers-color-scheme: dark)').matches);
     var si = Math.floor(S.years * 4) % 4;
     var skies = dark
-      ? [['#1b1440', '#3a2a72'], ['#141b45', '#2e3a7d'], ['#241238', '#5e2a4d'], ['#10142e', '#2a3358']]
+      ? [['#1d2b38', '#3c5468'], ['#16222e', '#2f4f6d'], ['#33231c', '#6e4630'], ['#1a2430', '#39485c']]
       : [['#bfe3ff', '#eaf7ff'], ['#8fd0ff', '#e8fbff'], ['#ffd9a8', '#fff1dd'], ['#c9d6e8', '#f2f6fb']];
     var g = ctx.createLinearGradient(0, 0, 0, H);
     g.addColorStop(0, skies[si][0]); g.addColorStop(1, skies[si][1]);
@@ -361,23 +369,94 @@
     if (dark) { ctx.fillStyle = skies[si][0]; ctx.beginPath(); ctx.arc(W * 0.875, H * 0.145, Math.min(W, H) * 0.04, 0, 7); ctx.fill(); }
     // colline e suolo
     var ground = H * 0.88;
-    ctx.fillStyle = dark ? '#241a4d' : '#a8c69a';
+    ctx.fillStyle = dark ? '#2c3a2a' : '#a8c69a';
     ctx.beginPath(); ctx.moveTo(0, ground);
     ctx.quadraticCurveTo(W * 0.25, ground - H * 0.10, W * 0.5, ground - H * 0.02);
     ctx.quadraticCurveTo(W * 0.78, ground - H * 0.12, W, ground - H * 0.03);
     ctx.lineTo(W, H); ctx.lineTo(0, H); ctx.fill();
-    ctx.fillStyle = si === 3 ? (dark ? '#3a4470' : '#eef3fa') : (dark ? '#2e2158' : '#8fb87e');
+    ctx.fillStyle = si === 3 ? (dark ? '#46536a' : '#eef3fa') : (dark ? '#37502f' : '#8fb87e');
     ctx.fillRect(0, ground, W, H - ground);
+
+    // nuvole, uccelli, villaggio, alberi, sentiero: il cantiere vive
+    ctx.fillStyle = dark ? 'rgba(220,230,240,.09)' : 'rgba(255,255,255,.85)';
+    [[0.14, 0.13, 1], [0.42, 0.08, 0.7], [0.68, 0.18, 0.85]].forEach(function (c) {
+      var cw = W * 0.075 * c[2];
+      ctx.beginPath();
+      ctx.ellipse(W * c[0], H * c[1], cw, cw * 0.26, 0, 0, 7);
+      ctx.ellipse(W * c[0] + cw * 0.5, H * c[1] + cw * 0.08, cw * 0.62, cw * 0.2, 0, 0, 7);
+      ctx.fill();
+    });
+    if (!dark) {
+      ctx.strokeStyle = 'rgba(61,44,30,.55)'; ctx.lineWidth = Math.max(1.2, W * 0.0016);
+      [[0.3, 0.16], [0.36, 0.2], [0.58, 0.12]].forEach(function (b) {
+        var bx = W * b[0], by = H * b[1], bs = W * 0.012;
+        ctx.beginPath();
+        ctx.moveTo(bx - bs, by); ctx.quadraticCurveTo(bx - bs * 0.4, by - bs * 0.6, bx, by);
+        ctx.quadraticCurveTo(bx + bs * 0.4, by - bs * 0.6, bx + bs, by);
+        ctx.stroke();
+      });
+    }
+    // casette del villaggio ai lati
+    [[0.045, 1], [0.115, 0.8], [0.885, 0.85], [0.95, 1.05]].forEach(function (hs) {
+      var hw = W * 0.052 * hs[1], hh = H * 0.075 * hs[1], hx = W * hs[0] - hw / 2;
+      ctx.fillStyle = dark ? '#4a3826' : '#f0e2c4';
+      ctx.fillRect(hx, ground - hh, hw, hh);
+      ctx.fillStyle = dark ? '#6e4630' : '#c05f36';
+      ctx.beginPath();
+      ctx.moveTo(hx - hw * 0.1, ground - hh); ctx.lineTo(hx + hw / 2, ground - hh - hh * 0.55);
+      ctx.lineTo(hx + hw * 1.1, ground - hh); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = '#ffd166';
+      ctx.fillRect(hx + hw * 0.36, ground - hh * 0.62, hw * 0.28, hh * 0.34);
+    });
+    // alberi
+    [[0.19, 1], [0.81, 0.9], [0.075, 0.7], [0.925, 0.75]].forEach(function (tr2) {
+      var tx = W * tr2[0], th2 = H * 0.16 * tr2[1];
+      ctx.fillStyle = '#6b4a2f';
+      ctx.fillRect(tx - W * 0.004, ground - th2 * 0.3, W * 0.008, th2 * 0.3);
+      ctx.fillStyle = si === 3 ? (dark ? '#3d5a4a' : '#5d8a6c') : (dark ? '#2f5230' : '#4e7d46');
+      ctx.beginPath();
+      ctx.moveTo(tx - th2 * 0.3, ground - th2 * 0.28);
+      ctx.lineTo(tx, ground - th2);
+      ctx.lineTo(tx + th2 * 0.3, ground - th2 * 0.28);
+      ctx.closePath(); ctx.fill();
+      if (si === 3) { ctx.fillStyle = 'rgba(255,255,255,.8)'; ctx.beginPath(); ctx.moveTo(tx - th2 * 0.13, ground - th2 * 0.68); ctx.lineTo(tx, ground - th2); ctx.lineTo(tx + th2 * 0.13, ground - th2 * 0.68); ctx.closePath(); ctx.fill(); }
+    });
+    // sentiero verso il portale + fiori in primavera/estate
+    ctx.fillStyle = si === 3 ? 'rgba(220,228,240,.5)' : 'rgba(217,196,154,.85)';
+    ctx.beginPath();
+    ctx.moveTo(W * 0.245, ground + 2); ctx.lineTo(W * 0.30, ground + 2);
+    ctx.lineTo(W * 0.34, H); ctx.lineTo(W * 0.16, H); ctx.closePath(); ctx.fill();
+    if (si === 0 || si === 1) {
+      var flowerCols = ['#ff8fa3', '#ffd166', '#ffffff', '#c05f36'];
+      for (var fl = 0; fl < 26; fl++) {
+        var fx2 = ((fl * 173) % 100) / 100 * W, fy2 = ground + H * 0.03 + ((fl * 89) % 100) / 100 * H * 0.07;
+        ctx.fillStyle = flowerCols[fl % 4];
+        ctx.beginPath(); ctx.arc(fx2, fy2, Math.max(1.6, W * 0.0022), 0, 7); ctx.fill();
+      }
+    }
 
     var p = Math.min(1, S.built / GOAL);
     var stone = dark ? '#cfc3ab' : '#e8ddc8', stoneD = dark ? '#a89a7e' : '#cbbd9d';
-    var roof = '#6a4af0', roofD = '#4c32b8';
+    var roof = '#41698c', roofD = '#2f4f6d';
     var cx = W * 0.5, u = Math.min(W, H * 1.5); // unità
     function seg(a, b) { return Math.max(0, Math.min(1, (p - a) / (b - a))); }
-    function box(x, yTop, w, h, fill) { ctx.fillStyle = fill; ctx.fillRect(cx + x * u, ground - yTop * u, w * u, h * u); }
+    function box(x, yTop, w, h, fill) {
+      ctx.fillStyle = fill; ctx.fillRect(cx + x * u, ground - yTop * u, w * u, h * u);
+      ctx.fillStyle = 'rgba(90,66,48,.14)';
+      ctx.fillRect(cx + (x + w * 0.86) * u, ground - yTop * u, w * 0.14 * u, h * u);
+      ctx.fillStyle = 'rgba(255,250,235,.35)';
+      ctx.fillRect(cx + x * u, ground - yTop * u, Math.max(1.5, w * 0.05 * u), h * u);
+    }
     function courses(x, yTop, w, h) {
       ctx.strokeStyle = 'rgba(90,75,50,.25)'; ctx.lineWidth = Math.max(1, u * 0.003);
-      for (var yy = 0.05; yy < h; yy += 0.05) { ctx.beginPath(); ctx.moveTo(cx + x * u, ground - (yTop - yy) * u); ctx.lineTo(cx + (x + w) * u, ground - (yTop - yy) * u); ctx.stroke(); }
+      var row = 0;
+      for (var yy = 0.05; yy < h; yy += 0.05, row++) {
+        ctx.beginPath(); ctx.moveTo(cx + x * u, ground - (yTop - yy) * u); ctx.lineTo(cx + (x + w) * u, ground - (yTop - yy) * u); ctx.stroke();
+        var off = (row % 2) * 0.03;
+        for (var jx = x + 0.03 + off; jx < x + w - 0.01; jx += 0.06) {
+          ctx.beginPath(); ctx.moveTo(cx + jx * u, ground - (yTop - yy) * u); ctx.lineTo(cx + jx * u, ground - (yTop - yy + 0.05) * u); ctx.stroke();
+        }
+      }
     }
     function win(x, y, w, h, color) {
       ctx.fillStyle = color;
@@ -392,7 +471,7 @@
 
     // sagoma fantasma della cattedrale completa (progetto dell'architetto)
     ctx.save();
-    ctx.strokeStyle = dark ? 'rgba(200,190,255,.28)' : 'rgba(80,60,140,.30)';
+    ctx.strokeStyle = dark ? 'rgba(200,220,240,.30)' : 'rgba(47,79,109,.34)';
     ctx.lineWidth = Math.max(1.2, u * 0.004);
     ctx.setLineDash([u * 0.02, u * 0.014]);
     function ghostBox(x, yTop, w, h) { ctx.strokeRect(cx + x * u, ground - yTop * u, w * u, h * u); }
@@ -437,7 +516,7 @@
       box(-0.27, fh, 0.085, fh, stoneD);
       if (tw > 0.35) { win(-0.325, 0.16, 0.035, 0.14, glass[1]); win(-0.165, 0.16, 0.035, 0.14, glass[3]); }
       if (tw > 0.6) { // portale
-        ctx.fillStyle = dark ? '#1d1740' : '#4a3b63';
+        ctx.fillStyle = dark ? '#241a12' : '#5a4230';
         ctx.beginPath(); ctx.moveTo(cx - 0.252 * u, ground); ctx.lineTo(cx - 0.252 * u, ground - 0.10 * u);
         ctx.quadraticCurveTo(cx - 0.2275 * u, ground - 0.16 * u, cx - 0.203 * u, ground - 0.10 * u);
         ctx.lineTo(cx - 0.203 * u, ground); ctx.fill();
@@ -456,7 +535,7 @@
     if (sp > 0) {
       var rx = cx - 0.2275 * u, ry = ground - 0.27 * u, rr = 0.045 * u * Math.min(1, sp * 2);
       ctx.fillStyle = '#ffb35c'; ctx.beginPath(); ctx.arc(rx, ry, rr, 0, 7); ctx.fill();
-      ctx.strokeStyle = dark ? '#1d1740' : '#4a3b63'; ctx.lineWidth = Math.max(1.5, u * 0.006);
+      ctx.strokeStyle = dark ? '#241a12' : '#5a4230'; ctx.lineWidth = Math.max(1.5, u * 0.006);
       for (var k = 0; k < 6; k++) { ctx.beginPath(); ctx.moveTo(rx, ry); ctx.lineTo(rx + Math.cos(k * Math.PI / 3) * rr, ry + Math.sin(k * Math.PI / 3) * rr); ctx.stroke(); }
       ctx.beginPath(); ctx.arc(rx, ry, rr, 0, 7); ctx.stroke();
       if (sp > 0.4) { // guglia sul transetto
@@ -524,6 +603,8 @@
     running = true; paused = false; over = false;
     $('start').classList.add('hidden');
     $('play').classList.remove('hidden');
+    $('btn-pause').classList.remove('hidden');
+    $('btn-sound').classList.remove('hidden');
     hideOverlay();
     resize(); refresh();
     announce('Building begun: ' + MODES[mode].label + '. Quarry stone to start.');
@@ -533,6 +614,8 @@
     save(); running = false; paused = false; over = false;
     $('play').classList.add('hidden');
     $('start').classList.remove('hidden');
+    $('btn-pause').classList.add('hidden');
+    $('btn-sound').classList.add('hidden');
     hideOverlay(); refreshStart();
   }
   function pauseGame() {
@@ -614,6 +697,7 @@
     var k = e.key.toLowerCase();
     if (k === 'm') { $('btn-sound').click(); return; }
     if (!running) return;
+    if (k === 'escape' && fsElement()) return; // Esc esce dal fullscreen, niente pausa
     if (k === 'p' || k === 'escape') { if (paused) resumeGame(); else if (!over) pauseGame(); return; }
     if (paused || over) return;
     if (k === 'q' || k === '1') act('quarry');
@@ -623,6 +707,33 @@
     else if (k === 'g') catchGargoyle();
   });
   document.addEventListener('visibilitychange', function () { if (document.hidden) save(); });
+
+  /* fullscreen: pulsante rosso dentro il gioco, anche in menu.
+     Safari iPhone non ha il fullscreen degli elementi: pulsante nascosto.
+     Se la richiesta viene rifiutata (iframe senza allowfullscreen) si nasconde. */
+  var btnFs = $('btn-fullscreen');
+  function fsElement() { return document.fullscreenElement || document.webkitFullscreenElement || null; }
+  function fsSupported() {
+    var el = document.documentElement;
+    return !!((document.fullscreenEnabled || document.webkitFullscreenEnabled) &&
+              (el.requestFullscreen || el.webkitRequestFullscreen));
+  }
+  function syncFs() { btnFs.setAttribute('aria-label', fsElement() ? 'Exit fullscreen' : 'Enter fullscreen'); }
+  if (!fsSupported()) btnFs.classList.add('hidden');
+  document.addEventListener('fullscreenchange', syncFs);
+  document.addEventListener('webkitfullscreenchange', syncFs);
+  btnFs.addEventListener('click', function () {
+    btnFs.blur();
+    try {
+      var pr;
+      if (fsElement()) pr = document.exitFullscreen ? document.exitFullscreen() : document.webkitExitFullscreen();
+      else {
+        var el = document.documentElement;
+        pr = el.requestFullscreen ? el.requestFullscreen() : el.webkitRequestFullscreen();
+      }
+      if (pr && pr.catch) pr.catch(function () { btnFs.classList.add('hidden'); });
+    } catch (err) { btnFs.classList.add('hidden'); }
+  });
   window.addEventListener('resize', resize);
   if (window.matchMedia) window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', drawScene);
 
