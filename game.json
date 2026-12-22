@@ -1,6 +1,6 @@
 {
   "$schema": "https://raw.githubusercontent.com/pewplay/pewplay/main/schema/game.schema.json",
-  "about": "Cathedral Builder is a cosy incremental game about the slowest building site in history. Four jobs feed each other: quarry rough stone, dress it into blocks, lay the blocks course by course, and ring the bells so pilgrims fill the alms box. Gold hires quarrymen, cutters, masons and almoners who keep working on their own, and buys everything from iron picks to a royal charter.\n\nThe cathedral rises on screen as you build: foundations, choir, nave, transept, twin towers, and finally the spire and rose window. The seasons matter — summer days raise walls faster, spring pilgrims give more alms, and winter frost slows the quarry. Now and then a golden gargoyle flutters by with gold, a cart of blocks, or a burst of frenzied work.\n\nPlay Pilgrim with no deadline, race the 100 years of Century mode, or try Half-century, where every job yields double but time is short. Consecrate a cathedral and the next one rises faster thanks to your legacy.\n\nThe building site fills the screen with no bars around it: your mode, year and season sit at the top left, the stage and percentage built sit big at the top centre over the progress bar, and rough stone, blocks, gold and building rate run in one ledger row underneath. Every job button has its own colour — grey quarry, pale dressing bench, slate-blue raising walls, gold alms bell. The red button at the top right switches fullscreen on and off from inside the game, in the menu too, so you can always get back out.",
+  "about": "Cathedral Builder is a cosy incremental game about the slowest building site in history. Four jobs feed each other: quarry rough stone, dress it into blocks, lay the blocks course by course, and ring the bells so pilgrims fill the alms box. Gold hires quarrymen, cutters, masons and almoners who keep working on their own, and buys everything from iron picks to a royal charter.\n\nThe cathedral rises on screen as you build: foundations, choir, nave, transept, twin towers, and finally the spire and rose window. The seasons matter — summer days raise walls faster, spring pilgrims give more alms, and winter frost slows the quarry. Now and then a golden gargoyle flutters by with gold, a cart of blocks, or a burst of frenzied work.\n\nPlay Pilgrim with no deadline, race the 100 years of Century mode, or try Half-century, where every job yields double but time is short. Consecrate a cathedral and the next one rises faster thanks to your legacy.\n\nThe building site fills the screen with no bars around it: your mode, year and season sit at the top left, the stage and percentage built sit big at the top centre over the progress bar, and rough stone, blocks, gold and building rate run in one ledger row underneath. Every job button has its own colour — grey quarry, pale dressing bench, slate-blue raising walls, gold alms bell.",
   "added": "2026-09-28",
   "author": "PewPlay",
   "category": "Strategy",
@@ -31,9 +31,14 @@
     }
   ],
   "cover": "cover.png",
-  "description": "Quarry stone, dress blocks and raise a great cathedral season by season before the century ends in this free incremental game.",
+  "seoTitle": "Cathedral Builder: Medieval Idle Clicker Game",
+  "description": "Cathedral Builder is a free browser clicker: quarry stone, hire workers and raise a great cathedral from foundations to spire, season by season.",
   "draft": false,
   "faq": [
+    {
+      "question": "How do you play Cathedral Builder?",
+      "answer": "Quarry stone, dress it into blocks, raise the walls and ring the bells for gold. Spend the gold on workers and upgrades until the building is complete and ready to be consecrated."
+    },
     {
       "answer": "Yes, it is completely free and runs in your browser with no download or sign-up.",
       "question": "Is Cathedral Builder free to play?"
@@ -59,7 +64,7 @@
       "question": "How do I use fullscreen?"
     }
   ],
-  "howToPlay": "Press Quarry to dig rough stone, Dress stone to cut it into blocks (each rough stone becomes two blocks), and Raise walls to lay blocks into the cathedral. Ring for alms to earn gold, then spend it on crews who work automatically and upgrades that multiply every job. Watch the seasons: each one boosts a different job, except winter, which slows quarrying. Catch the golden gargoyle when it appears for a bonus. Lay all 6,600 stones to consecrate the cathedral. The percentage built and the current stage sit big at the top centre; tap the red button top right for fullscreen.",
+  "howToPlay": "In Cathedral Builder, your goal is to lay all 6,600 stones and consecrate a cathedral. Press Quarry to dig rough stone, Dress stone to turn each rough stone into two blocks, and Raise walls to build with them. Ring for alms to earn gold, then hire crews who work automatically and buy upgrades that multiply every job.\n\nSeasons change the pace: summer speeds wall building, spring brings more alms and winter slows the quarry. Catch the golden gargoyle for gold, blocks or a burst of frenzied work. Pilgrim mode has no deadline, Century mode gives you 100 years, and Half-century is shorter with double yields. Finishing a cathedral adds a legacy bonus that helps the next one rise faster.",
   "orientation": "any",
   "playMode": "SinglePlayer",
   "screenshots": [
@@ -80,8 +85,7 @@
     "Almoners look dull but gold is the bottleneck — a few early on pay for every later upgrade.",
     "Save big building pushes for summer, when raising walls is a third faster.",
     "The golden gargoyle is always worth catching: its frenzy triples every job for 15 seconds.",
-    "In Half-century mode buy upgrades before extra crews — doubled yields make multipliers twice as strong.",
-    "On a phone, tap the red button top right for fullscreen; tap it again to come back out."
+    "In Half-century mode buy upgrades before extra crews — doubled yields make multipliers twice as strong."
   ],
   "title": "Cathedral Builder"
 }
